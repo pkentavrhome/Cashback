@@ -1066,55 +1066,96 @@ function saveBatch() {
   alert(`Добавлено категорий (${added} шт.): ${getBankCardLabel(bank)}`);
 }
 
+// Приоритетные повседневные категории. Похожие названия объединяются
+// только для распределения рекомендаций; исходные названия в справочнике не меняются.
+const RECOMMENDATION_CATEGORY_GROUPS = [
+  { name: 'Супермаркеты', aliases: ['супермаркеты', 'супермаркет', 'продуктовые магазины'] },
+  { name: 'Продукты', aliases: ['продукты', 'продукты питания', 'продуктовые товары'] },
+  { name: 'Фастфуд', aliases: ['фастфуд', 'быстрое питание', 'рестораны быстрого питания'] },
+  { name: 'Рестораны и кафе', aliases: ['рестораны и кафе', 'рестораны', 'кафе и рестораны', 'кафе', 'рестораны, кафе и бары'] },
+  { name: 'АЗС', aliases: ['азс', 'заправки', 'автозаправки', 'топливо'] },
+  { name: 'Одежда и обувь', aliases: ['одежда и обувь', 'одежда', 'обувь'] },
+  { name: 'ЖКХ', aliases: ['жкх', 'коммунальные услуги', 'коммунальные платежи'] },
+  { name: 'Мобильная связь', aliases: ['мобильная связь', 'связь', 'связь, интернет и тв', 'интернет и тв'] },
+  { name: 'Транспорт', aliases: ['транспорт', 'общественный транспорт', 'проезд'] },
+  { name: 'Техника и электроника', aliases: ['техника и электроника', 'техника', 'электроника', 'электроника и бытовая техника', 'бытовая техника'] },
+  { name: 'Дом и ремонт', aliases: ['дом и ремонт', 'ремонт', 'товары для дома', 'дом'] },
+  { name: 'Аптеки', aliases: ['аптеки', 'аптека', 'лекарства'] },
+  { name: 'Такси', aliases: ['такси'] },
+  { name: 'Маркетплейсы', aliases: ['маркетплейсы', 'маркетплейс', 'онлайн-магазины'] },
+  { name: 'Развлечения', aliases: ['развлечения', 'кино и развлечения', 'досуг'] },
+  { name: 'Здоровье и медицина', aliases: ['здоровье и медицина', 'здоровье', 'медицинские услуги', 'медицина'] },
+  { name: 'Образование', aliases: ['образование', 'обучение и образование', 'обучение'] },
+  { name: 'Детские товары', aliases: ['детские товары', 'товары для детей'] },
+  { name: 'Животные', aliases: ['животные', 'товары для животных', 'зоотовары'] }
+];
+
+function recommendationCategoryKey(name) {
+  const normalized = normalizeCatName(name).replace(/[ё]/g, 'е').replace(/\s+/g, ' ');
+  for (const group of RECOMMENDATION_CATEGORY_GROUPS) {
+    if (group.aliases.includes(normalized)) return group.name;
+  }
+  return normalized;
+}
+
 function computeOptimalPlan() {
-  // Возвращает Map: bankName -> Set(category.id), которые стоит выбрать
   const chosenIdsByBank = {};
   const remainingSlots = {};
-  const candidatePool = [];
+  const manualCandidates = [];
+  const automaticOwners = new Set();
+  const breadthByBank = {};
 
-  for (const [bankName, bankData] of Object.entries(appState.banks)) {
-    chosenIdsByBank[bankName] = new Set();
-    remainingSlots[bankName] = bankData.slots || 1;
-    bankData.categories.forEach(cat => {
+  for (const [cardKey, cardData] of Object.entries(appState.banks)) {
+    chosenIdsByBank[cardKey] = new Set();
+    remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
+    const baseBank = getBaseBankName(cardKey);
+    if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
+    (cardData.categories || []).forEach(cat => {
+      const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
-        chosenIdsByBank[bankName].add(cat.id);
+        chosenIdsByBank[cardKey].add(cat.id);
+        automaticOwners.add(key);
       } else {
-        candidatePool.push({ bankName, cat });
+        manualCandidates.push({ cardKey, baseBank, cat, key });
+        if (RECOMMENDATION_CATEGORY_GROUPS.some(group => group.name === key)) breadthByBank[baseBank].add(key);
       }
     });
   }
 
-  // Сортируем все ручные слоты по убыванию процента
-  candidatePool.sort((a, b) => b.cat.percent - a.cat.percent);
+  // Категории «От банка» всегда остаются включёнными и уже закрывают потребность.
+  const assignedCategories = new Set(automaticOwners);
+  const priorityKeys = RECOMMENDATION_CATEGORY_GROUPS.map(group => group.name);
 
-  // Отслеживаем, в каком банке уже закреплена категория (по нормализованному имени)
-  // Чтобы одинаковая категория не размазывалась по разным банкам, но могла суммироваться внутри ОДНОГО банка
-  const assignedBankForCategory = {};
-
-  // Сначала учитываем базовые категории от банка: если у банка уже есть "От банка",
-  // то добавление такой же категории в этот же банк суммирует кэшбэк!
-  for (const [bankName, bankData] of Object.entries(appState.banks)) {
-    bankData.categories.forEach(cat => {
-      if (cat.fromBank) {
-        const key = normalizeCatName(cat.name);
-        if (!assignedBankForCategory[key]) {
-          assignedBankForCategory[key] = bankName;
-        }
-      }
+  // Сначала закрываем повседневные категории. При дублях выбираем банк,
+  // у которого меньше других приоритетных категорий: богатый набор оставляем
+  // для его уникальных категорий. Затем учитываем процент и доступность слота.
+  for (const priorityKey of priorityKeys) {
+    if (assignedCategories.has(priorityKey)) continue;
+    const candidates = manualCandidates.filter(item => item.key === priorityKey && remainingSlots[item.cardKey] > 0);
+    if (!candidates.length) continue;
+    candidates.sort((a, b) => {
+      const breadthA = breadthByBank[a.baseBank]?.size || 0;
+      const breadthB = breadthByBank[b.baseBank]?.size || 0;
+      if (breadthA !== breadthB) return breadthA - breadthB;
+      if (Number(b.cat.percent) !== Number(a.cat.percent)) return Number(b.cat.percent) - Number(a.cat.percent);
+      return a.baseBank.localeCompare(b.baseBank, 'ru');
     });
+    const chosen = candidates[0];
+    chosenIdsByBank[chosen.cardKey].add(chosen.cat.id);
+    remainingSlots[chosen.cardKey]--;
+    assignedCategories.add(priorityKey);
   }
 
-  for (const item of candidatePool) {
-    const { bankName, cat } = item;
-    if (remainingSlots[bankName] <= 0) continue;
-
-    const key = normalizeCatName(cat.name);
-    // Разрешаем выбор, если эта категория ещё ни за кем не закреплена ИЛИ закреплена за ЭТИМ ЖЕ банком (суммирование!)
-    if (!assignedBankForCategory[key] || assignedBankForCategory[key] === bankName) {
-      chosenIdsByBank[bankName].add(cat.id);
-      remainingSlots[bankName]--;
-      assignedBankForCategory[key] = bankName;
-    }
+  // Оставшиеся слоты заполняем другими категориями по проценту кешбэка.
+  // Приоритетные категории, уже распределённые на другую карту, не дублируем.
+  const remainder = manualCandidates
+    .filter(item => !assignedCategories.has(item.key) && remainingSlots[item.cardKey] > 0)
+    .sort((a, b) => Number(b.cat.percent) - Number(a.cat.percent));
+  for (const item of remainder) {
+    if (remainingSlots[item.cardKey] <= 0 || assignedCategories.has(item.key)) continue;
+    chosenIdsByBank[item.cardKey].add(item.cat.id);
+    remainingSlots[item.cardKey]--;
+    assignedCategories.add(item.key);
   }
 
   return chosenIdsByBank;

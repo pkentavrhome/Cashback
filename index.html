@@ -1215,9 +1215,10 @@ function renderPlan() {
     chosenCats.forEach(c => {
       const k = normalizeCatName(c.name);
       if (!grouped[k]) {
-        grouped[k] = { name: c.name, totalPercent: 0, parts: [] };
+        grouped[k] = { name: c.name, totalPercent: 0, parts: [], fromBank: false };
       }
       grouped[k].totalPercent += c.percent;
+      grouped[k].fromBank = grouped[k].fromBank || !!c.fromBank;
       grouped[k].parts.push(`${c.percent}%${c.fromBank ? ' (от банка)' : ''}`);
     });
 
@@ -1233,7 +1234,7 @@ function renderPlan() {
         itemsHtml += `
           <div class="cat-line">
             <div>
-              <span style="font-weight:700;font-size:14px;">${g.name}</span>${formula}
+              <span style="font-weight:700;font-size:14px;">${g.name}</span> ${g.fromBank ? '<span class="pill-status pill-bank">🎁 От банка</span>' : ''}${formula}
             </div>
             <div style="font-weight:900;font-size:16px;color:var(--primary);">${g.totalPercent}%</div>
           </div>
@@ -1275,10 +1276,12 @@ function renderPay() {
           name: cat.name,
           percent: 0,
           mcc: new Set(),
-          parts: []
+          parts: [],
+          fromBank: false
         };
       }
       byCat[k].percent += cat.percent;
+      byCat[k].fromBank = byCat[k].fromBank || !!cat.fromBank;
       cat.mcc.forEach(m => byCat[k].mcc.add(m));
       byCat[k].parts.push(`${cat.percent}%${cat.fromBank ? ' от банка' : ''}`);
     });
@@ -1289,7 +1292,8 @@ function renderPay() {
         name: entry.name,
         percent: entry.percent,
         mcc: Array.from(entry.mcc),
-        parts: entry.parts
+        parts: entry.parts,
+        fromBank: entry.fromBank
       });
     });
   }
@@ -1330,7 +1334,7 @@ function renderPay() {
             <span class="badge ${BANK_STYLES[getBaseBankName(item.bank)] || 'bank-vtb'}">${getBankCardLabel(item.bank)}</span>
             ${isBest ? '<span style="font-size:11px;font-weight:800;color:var(--primary);">🏆 Максимум</span>' : ''}
           </div>
-          <div style="font-weight:800;font-size:15px;">${item.name}</div>
+          <div style="font-weight:800;font-size:15px;">${item.name} ${item.fromBank ? '<span class=\"pill-status pill-bank\">🎁 От банка</span>' : ''}</div>
           ${sumNote}
           ${mccText ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${mccText}</div>` : ''}
         </div>

@@ -249,10 +249,9 @@
       <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 10 шт.)</div>
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
         <div>
-          <label class="label">Банк и карта</label>
+          <label class="label">Банк</label>
           <select id="bankSelect">
             <option value="Альфа Банк">Альфа Банк</option>
-            <option value="Альфа Банк детская">Альфа Банк детская</option>
             <option value="ОТП банк">ОТП банк</option>
             <option value="ВТБ банк">ВТБ банк</option>
             <option value="МТС банк">МТС банк</option>
@@ -262,6 +261,8 @@
             <option value="Райфайзен Банк">Райфайзен Банк</option>
             <option value="Ozon банк">Ozon банк</option>
           </select>
+          <label class="label" for="cardNameInput" style="margin-top:8px;">Название карты</label>
+          <input type="text" id="cardNameInput" placeholder="Например: Основная, Детская, Кредитная" value="Основная" maxlength="40">
         </div>
         <div>
           <label class="label">Слотов (шт.)</label>
@@ -657,6 +658,51 @@ auth.onAuthStateChanged(user => {
 });
 
 
+// Карты одного банка хранятся отдельно, но используют общий справочник банка.
+const CARD_KEY_SEPARATOR = '::';
+function getBaseBankName(bankKey) {
+  const key = String(bankKey || '');
+  if (key.includes(CARD_KEY_SEPARATOR)) return key.split(CARD_KEY_SEPARATOR)[0];
+  if (key === 'Альфа Банк детская') return 'Альфа Банк'; // старый формат
+  return key;
+}
+function getCardName(bankKey) {
+  const key = String(bankKey || '');
+  if (key.includes(CARD_KEY_SEPARATOR)) return key.split(CARD_KEY_SEPARATOR).slice(1).join(CARD_KEY_SEPARATOR);
+  if (key === 'Альфа Банк детская') return 'Детская';
+  return 'Основная';
+}
+function makeCardKey(bank, cardName) {
+  const label = String(cardName || '').trim() || 'Основная';
+  return normalizeCatName(label) === 'основная' ? bank : `${bank}${CARD_KEY_SEPARATOR}${label}`;
+}
+function getBankCardLabel(bankKey) {
+  const bank = getBaseBankName(bankKey);
+  const card = getCardName(bankKey);
+  return card === 'Основная' ? bank : `${bank} — ${card}`;
+}
+function migrateCardStructure() {
+  if (appState.cardStructureVersion >= 1) return false;
+  let changed = false;
+  const legacyKey = 'Альфа Банк детская';
+  if (appState.banks[legacyKey]) {
+    const newKey = makeCardKey('Альфа Банк', 'Детская');
+    if (!appState.banks[newKey]) appState.banks[newKey] = appState.banks[legacyKey];
+    else appState.banks[newKey].categories.push(...(appState.banks[legacyKey].categories || []));
+    delete appState.banks[legacyKey];
+    if (appState.categoryDirectory?.[legacyKey]) {
+      const target = appState.categoryDirectory['Альфа Банк'] || (appState.categoryDirectory['Альфа Банк'] = []);
+      appState.categoryDirectory[legacyKey].forEach(item => {
+        if (!target.some(existing => normalizeCatName(existing.name) === normalizeCatName(item.name))) target.push(item);
+      });
+      delete appState.categoryDirectory[legacyKey];
+    }
+    changed = true;
+  }
+  appState.cardStructureVersion = 1;
+  return true;
+}
+
 function normalizeCatName(name) {
   return String(name || '').trim().toLowerCase();
 }
@@ -669,7 +715,8 @@ function ensureCategoryDirectory() {
     appState.categoryDirectory = {};
     changed = true;
   }
-  Object.entries(appState.banks || {}).forEach(([bankName, bankData]) => {
+  Object.entries(appState.banks || {}).forEach(([bankKey, bankData]) => {
+    const bankName = getBaseBankName(bankKey);
     if (!Array.isArray(appState.categoryDirectory[bankName])) {
       const unique = new Map();
       (bankData.categories || []).forEach(cat => {
@@ -896,8 +943,8 @@ function renderDirectory() {
   const bankSelect = document.getElementById('directoryBankSelect');
   const banks = Array.from(new Set([
     ...Array.from(document.getElementById('bankSelect')?.options || []).map(option => option.value).filter(Boolean),
-    ...Object.keys(appState.banks || {}),
-    ...Object.keys(appState.categoryDirectory || {})
+    ...Object.keys(appState.banks || {}).map(getBaseBankName),
+    ...Object.keys(appState.categoryDirectory || {}).map(getBaseBankName)
   ]));
   const previous = bankSelect.value;
   bankSelect.innerHTML = banks.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
@@ -972,7 +1019,9 @@ function initBatchRows() {
 }
 
 function saveBatch() {
-  const bank = document.getElementById('bankSelect').value;
+  const selectedBank = document.getElementById('bankSelect').value;
+  const cardName = document.getElementById('cardNameInput').value.trim() || 'Основная';
+  const bank = makeCardKey(selectedBank, cardName);
   const slots = Math.max(1, parseInt(document.getElementById('bankSlotsInput').value) || 3);
 
   if (!appState.banks[bank]) {
@@ -998,7 +1047,7 @@ function saveBatch() {
         fromBank,
         active: fromBank
       });
-      addOrUpdateDirectoryCategory(bank, name, mcc);
+      addOrUpdateDirectoryCategory(selectedBank, name, mcc);
       added++;
       document.getElementById(`b_name_${i}`).value = '';
       document.getElementById(`b_pct_${i}`).value = '';
@@ -1014,7 +1063,7 @@ function saveBatch() {
 
   saveState();
   renderAll();
-  alert(`Добавлено категорий (${added} шт.) в ${bank}`);
+  alert(`Добавлено категорий (${added} шт.): ${getBankCardLabel(bank)}`);
 }
 
 function computeOptimalPlan() {
@@ -1133,7 +1182,7 @@ function renderPlan() {
     container.innerHTML += `
       <div class="card">
         <div class="flex-between" style="margin-bottom:8px;">
-          <span class="badge ${BANK_STYLES[bankName] || 'bank-vtb'}">${bankName}</span>
+          <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
           <span style="font-size:12px;color:var(--muted);">Слотов: <b>${manualSelectedCount} из ${bankData.slots}</b></span>
         </div>
         ${itemsHtml}
@@ -1216,7 +1265,7 @@ function renderPay() {
       <div class="result-item ${isBest ? 'best' : ''}">
         <div>
           <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
-            <span class="badge ${BANK_STYLES[item.bank] || 'bank-vtb'}">${item.bank}</span>
+            <span class="badge ${BANK_STYLES[getBaseBankName(item.bank)] || 'bank-vtb'}">${getBankCardLabel(item.bank)}</span>
             ${isBest ? '<span style="font-size:11px;font-weight:800;color:var(--primary);">🏆 Максимум</span>' : ''}
           </div>
           <div style="font-weight:800;font-size:15px;">${item.name}</div>
@@ -1266,7 +1315,7 @@ function renderBanks() {
     container.innerHTML += `
       <div class="card">
         <div class="flex-between" style="padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:6px;">
-          <span class="badge ${BANK_STYLES[bankName] || 'bank-vtb'}">${bankName}</span>
+          <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
           <div style="display:flex;align-items:center;gap:6px;">
             <span style="font-size:12px;color:var(--muted);">Слотов:</span>
             <input type="number" min="1" max="10" value="${bankData.slots}" onchange="updateSlots('${bankName}', this.value)" style="width:52px;padding:4px 6px;font-size:12px;">
@@ -1305,9 +1354,8 @@ function deleteCat(bankName, catId) {
 }
 
 function deleteBank(bankName) {
-  if (confirm(`Удалить банк «${bankName}» и все его категории?`)) {
+  if (confirm(`Удалить карту «${getBankCardLabel(bankName)}» и все её категории?`)) {
     delete appState.banks[bankName];
-    if (appState.categoryDirectory) delete appState.categoryDirectory[bankName];
     saveState();
     renderAll();
   }
@@ -1324,7 +1372,7 @@ function clearAllData() {
 
 function openEditModal(bankName, catId) {
   document.getElementById('editBankName').value = bankName;
-  document.getElementById('editCategorySuggestions').innerHTML = getDirectoryNames(bankName).map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
+  document.getElementById('editCategorySuggestions').innerHTML = getDirectoryNames(getBaseBankName(bankName)).map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
   document.getElementById('editCatId').value = catId || '';
   if (catId) {
     const cat = appState.banks[bankName].categories.find(c => c.id === catId);
@@ -1381,7 +1429,7 @@ function saveEditedCategory() {
     });
   }
 
-  addOrUpdateDirectoryCategory(bankName, name, mcc);
+  addOrUpdateDirectoryCategory(getBaseBankName(bankName), name, mcc);
   saveState();
   closeEditModal();
   renderAll();
@@ -1396,6 +1444,7 @@ function switchTab(tab) {
 }
 
 function renderAll() {
+  const cardStructureWasMigrated = migrateCardStructure();
   const directoryWasMigrated = ensureCategoryDirectory();
   const officialDirectoryWasSeeded = seedOfficialCategoryDirectory();
   renderPay();
@@ -1403,7 +1452,7 @@ function renderAll() {
   renderBanks();
   refreshCategorySuggestions();
   renderDirectory();
-  if (directoryWasMigrated || officialDirectoryWasSeeded) saveState();
+  if (cardStructureWasMigrated || directoryWasMigrated || officialDirectoryWasSeeded) saveState();
 }
 
 initBatchRows();

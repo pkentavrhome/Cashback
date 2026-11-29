@@ -150,6 +150,17 @@
     .pill-on { background: #dcfce7; color: #15803d; }
     .pill-off { background: #f1f5f9; color: #64748b; }
     .pill-bank { background: #fef3c7; color: #b45309; }
+    .comparison-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+    .comparison-table { border-collapse: separate; border-spacing: 0; min-width: 680px; width: 100%; font-size: 12px; }
+    .comparison-table th, .comparison-table td { padding: 10px 9px; text-align: center; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .comparison-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; font-weight: 800; white-space: normal; min-width: 105px; }
+    .comparison-table th:first-child, .comparison-table td:first-child { position: sticky; left: 0; z-index: 1; text-align: left; min-width: 145px; max-width: 190px; white-space: normal; background: #fff; font-weight: 700; }
+    .comparison-table thead th:first-child { z-index: 3; background: #f8fafc; }
+    .comparison-table td.recommended { background: #dcfce7; color: #166534; font-weight: 900; box-shadow: inset 0 0 0 2px #22c55e; }
+    .comparison-table tr:last-child td { border-bottom: 0; }
+    .comparison-table th:last-child, .comparison-table td:last-child { border-right: 0; }
+    .comparison-legend { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin:10px 0 0; }
+    .comparison-legend-swatch { width:14px; height:14px; border-radius:4px; background:#dcfce7; border:1px solid #22c55e; flex:none; }
     .directory-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
     .directory-row:last-child { border-bottom: 0; }
     .directory-actions { display:flex; gap:6px; flex-wrap:wrap; }
@@ -313,6 +324,16 @@
     <p style="font-size:11px;color:var(--muted);padding:0 4px;">Справочник отдельный для каждого банка. Изменения сохраняются вместе с остальными данными и синхронизируются через Firebase.</p>
   </section>
 
+  <!-- ВКЛАДКА 5: СРАВНЕНИЕ КАРТ -->
+  <section id="tab-compare" class="hidden">
+    <div class="card">
+      <div style="font-size:15px;font-weight:800;margin-bottom:6px;">📊 Сравнение кешбэка по картам</div>
+      <p style="font-size:12px;color:var(--muted);">Все сохранённые условия банков в одной таблице. Зелёным отмечена карта, которую текущий алгоритм рекомендует для категории с учётом выбранных слотов.</p>
+      <div class="comparison-legend"><span class="comparison-legend-swatch"></span><span>Рекомендованная карта</span></div>
+    </div>
+    <div id="comparisonTableContainer"></div>
+  </section>
+
 </main>
 
 <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ / ДОБАВЛЕНИЯ ОДНОЙ КАТЕГОРИИ -->
@@ -365,6 +386,10 @@
   <button class="nav-btn" id="nav-directory" onclick="switchTab('directory')">
     <span class="nav-icon">📚</span>
     <span>Справочник</span>
+  </button>
+  <button class="nav-btn" id="nav-compare" onclick="switchTab('compare')">
+    <span class="nav-icon">📊</span>
+    <span>Сравнение</span>
   </button>
 </nav>
   
@@ -1501,6 +1526,67 @@ function renderPlan() {
   });
 }
 
+function renderComparison() {
+  const container = document.getElementById('comparisonTableContainer');
+  if (!container) return;
+  const entries = Object.entries(appState.banks || {}).sort((a, b) =>
+    getBankCardLabel(a[0]).localeCompare(getBankCardLabel(b[0]), 'ru', { sensitivity: 'base' })
+  );
+  if (!entries.length) {
+    container.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">Сначала добавьте банки и условия во вкладке «Ваши банки».</div>';
+    return;
+  }
+
+  const plan = computeOptimalPlan();
+  const categoryRows = new Map();
+  const cardValues = new Map();
+
+  entries.forEach(([cardKey, bankData]) => {
+    const values = new Map();
+    (bankData.categories || []).forEach(cat => {
+      const key = recommendationCategoryKey(cat.name);
+      if (!categoryRows.has(key)) categoryRows.set(key, cat.name);
+      const current = values.get(key) || { percent: 0, parts: [], recommended: false };
+      current.percent += Number(cat.percent) || 0;
+      current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}`);
+      if (cat.fromBank || (plan[cardKey] && plan[cardKey].has(cat.id))) current.recommended = true;
+      values.set(key, current);
+    });
+    cardValues.set(cardKey, values);
+  });
+
+  const rows = Array.from(categoryRows.entries()).sort((a, b) =>
+    a[1].localeCompare(b[1], 'ru', { sensitivity: 'base' })
+  );
+  if (!rows.length) {
+    container.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">В банках пока нет сохранённых категорий.</div>';
+    return;
+  }
+
+  const header = entries.map(([cardKey]) => `<th>${escapeHtml(getBankCardLabel(cardKey))}</th>`).join('');
+  const body = rows.map(([key, name]) => {
+    const cells = entries.map(([cardKey]) => {
+      const value = cardValues.get(cardKey).get(key);
+      if (!value) return '<td style="color:#cbd5e1;">—</td>';
+      const recommended = value.recommended ? ' recommended' : '';
+      const details = value.parts.length > 1 ? `<div style="font-size:10px;font-weight:500;opacity:.8;margin-top:3px;">${escapeHtml(value.parts.join(' + '))}</div>` : '';
+      return `<td class="${recommended.trim()}">${value.percent}%${details}</td>`;
+    }).join('');
+    return `<tr><td>${escapeHtml(name)}</td>${cells}</tr>`;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="card" style="padding:8px;">
+      <div style="font-size:11px;color:var(--muted);margin:0 4px 8px;">Категорий: ${rows.length} · Карт: ${entries.length}. Прокручивайте таблицу вбок, чтобы увидеть все карты.</div>
+      <div class="comparison-scroll">
+        <table class="comparison-table">
+          <thead><tr><th>Категория</th>${header}</tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
 function renderPay() {
   const query = document.getElementById('searchInput').value.toLowerCase().trim();
   const container = document.getElementById('payList');
@@ -1749,7 +1835,7 @@ function saveEditedCategory() {
 }
 
 function switchTab(tab) {
-  ['pay', 'plan', 'banks', 'directory'].forEach(t => {
+  ['pay', 'plan', 'banks', 'directory', 'compare'].forEach(t => {
     document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
     document.getElementById(`nav-${t}`).classList.toggle('active', t === tab);
   });
@@ -1765,6 +1851,7 @@ function renderAll() {
   renderBanks();
   refreshCategorySuggestions();
   renderDirectory();
+  renderComparison();
   if (cardStructureWasMigrated || directoryWasMigrated || officialDirectoryWasSeeded) saveState();
 }
 

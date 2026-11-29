@@ -1104,53 +1104,74 @@ function computeOptimalPlan() {
   const manualCandidates = [];
   const automaticOwners = new Set();
   const breadthByBank = {};
+  const priorityKeys = RECOMMENDATION_CATEGORY_GROUPS.map(group => group.name);
+  const priorityRank = new Map(priorityKeys.map((key, index) => [key, index]));
+  const stableTextCompare = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'ru', { sensitivity: 'base' });
+  const percentValue = item => Number(item.cat.percent) || 0;
 
-  for (const [cardKey, cardData] of Object.entries(appState.banks)) {
+  // Сортируем исходные записи заранее: результат не зависит от порядка
+  // банков и категорий в сохранённых данных.
+  const bankEntries = Object.entries(appState.banks).sort((a, b) => stableTextCompare(a[0], b[0]));
+  for (const [cardKey, cardData] of bankEntries) {
     chosenIdsByBank[cardKey] = new Set();
     remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
     const baseBank = getBaseBankName(cardKey);
     if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
-    (cardData.categories || []).forEach(cat => {
+    const categories = [...(cardData.categories || [])].sort((a, b) =>
+      stableTextCompare(recommendationCategoryKey(a.name), recommendationCategoryKey(b.name)) ||
+      stableTextCompare(a.name, b.name) || percentValue({cat:b}) - percentValue({cat:a}) ||
+      stableTextCompare(a.id, b.id)
+    );
+    categories.forEach(cat => {
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
         automaticOwners.add(key);
       } else {
         manualCandidates.push({ cardKey, baseBank, cat, key });
-        if (RECOMMENDATION_CATEGORY_GROUPS.some(group => group.name === key)) breadthByBank[baseBank].add(key);
+        if (priorityRank.has(key)) breadthByBank[baseBank].add(key);
       }
     });
   }
 
   // Категории «От банка» всегда остаются включёнными и уже закрывают потребность.
   const assignedCategories = new Set(automaticOwners);
-  const priorityKeys = RECOMMENDATION_CATEGORY_GROUPS.map(group => group.name);
+  const compareCandidates = (a, b) => {
+    const breadthA = breadthByBank[a.baseBank]?.size || 0;
+    const breadthB = breadthByBank[b.baseBank]?.size || 0;
+    if (breadthA !== breadthB) return breadthA - breadthB;
+    if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
+    return stableTextCompare(a.baseBank, b.baseBank) ||
+      stableTextCompare(a.cardKey, b.cardKey) ||
+      stableTextCompare(a.cat.name, b.cat.name) ||
+      stableTextCompare(a.cat.id, b.cat.id);
+  };
 
-  // Сначала закрываем повседневные категории. При дублях выбираем банк,
-  // у которого меньше других приоритетных категорий: богатый набор оставляем
-  // для его уникальных категорий. Затем учитываем процент и доступность слота.
+  // Сначала закрываем приоритетные категории в заданном порядке.
+  // При дублях сохраняем банк с более широким набором для его уникальных категорий.
   for (const priorityKey of priorityKeys) {
     if (assignedCategories.has(priorityKey)) continue;
-    const candidates = manualCandidates.filter(item => item.key === priorityKey && remainingSlots[item.cardKey] > 0);
+    const candidates = manualCandidates
+      .filter(item => item.key === priorityKey && remainingSlots[item.cardKey] > 0)
+      .sort(compareCandidates);
     if (!candidates.length) continue;
-    candidates.sort((a, b) => {
-      const breadthA = breadthByBank[a.baseBank]?.size || 0;
-      const breadthB = breadthByBank[b.baseBank]?.size || 0;
-      if (breadthA !== breadthB) return breadthA - breadthB;
-      if (Number(b.cat.percent) !== Number(a.cat.percent)) return Number(b.cat.percent) - Number(a.cat.percent);
-      return a.baseBank.localeCompare(b.baseBank, 'ru');
-    });
     const chosen = candidates[0];
     chosenIdsByBank[chosen.cardKey].add(chosen.cat.id);
     remainingSlots[chosen.cardKey]--;
     assignedCategories.add(priorityKey);
   }
 
-  // Оставшиеся слоты заполняем другими категориями по проценту кешбэка.
-  // Приоритетные категории, уже распределённые на другую карту, не дублируем.
+  // Оставшиеся слоты заполняем по проценту. При равенстве применяем
+  // стабильные критерии, чтобы перестановка категорий в банке ничего не меняла.
   const remainder = manualCandidates
     .filter(item => !assignedCategories.has(item.key) && remainingSlots[item.cardKey] > 0)
-    .sort((a, b) => Number(b.cat.percent) - Number(a.cat.percent));
+    .sort((a, b) => {
+      if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
+      const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;
+      const rankB = priorityRank.has(b.key) ? priorityRank.get(b.key) : Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+      return compareCandidates(a, b) || stableTextCompare(a.key, b.key);
+    });
   for (const item of remainder) {
     if (remainingSlots[item.cardKey] <= 0 || assignedCategories.has(item.key)) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);

@@ -246,7 +246,7 @@
   <!-- ВКЛАДКА 3: ВАШИ БАНКИ И УСЛОВИЯ -->
   <section id="tab-banks" class="hidden">
     <div class="card">
-      <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 10 шт.)</div>
+      <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 15 категорий)</div>
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
         <div>
           <label class="label">Банк</label>
@@ -274,6 +274,8 @@
         🎁 — категория от банка (не тратит слот и суммируется с ручной)
       </div>
       <div id="batchRows"></div>
+      <button type="button" id="addBatchCategoryBtn" class="btn btn-outline btn-sm" style="margin:2px 0 8px;width:100%;" onclick="addBatchRow()">＋ Добавить категорию</button>
+      <div id="batchRowsLimit" style="font-size:11px;color:var(--muted);margin-bottom:8px;">Добавлено полей: 1 из 15</div>
       <datalist id="batchCategorySuggestions"></datalist>
 
       <button class="btn btn-primary" style="margin-top:8px;" onclick="saveBatch()">Сохранить категории в банк</button>
@@ -1003,19 +1005,40 @@ function deleteDirectoryCategory(bank, id) {
   saveState(); renderAll();
 }
 
+let batchRowCount = 0;
+const MAX_BATCH_CATEGORIES = 15;
+
+function renderBatchRowsLimit() {
+  const counter = document.getElementById('batchRowsLimit');
+  const button = document.getElementById('addBatchCategoryBtn');
+  if (counter) counter.textContent = `Добавлено полей: ${batchRowCount} из ${MAX_BATCH_CATEGORIES}`;
+  if (button) button.disabled = batchRowCount >= MAX_BATCH_CATEGORIES;
+}
+
+function addBatchRow() {
+  if (batchRowCount >= MAX_BATCH_CATEGORIES) {
+    alert(`Можно добавить не более ${MAX_BATCH_CATEGORIES} категорий за один раз.`);
+    return;
+  }
+  const i = batchRowCount++;
+  const container = document.getElementById('batchRows');
+  container.insertAdjacentHTML('beforeend', `
+    <div class="row-grid" id="batch_row_${i}">
+      <input type="checkbox" id="b_from_${i}" title="От банка" aria-label="Категория от банка">
+      <input type="text" id="b_name_${i}" list="batchCategorySuggestions" class="category-dropdown" aria-label="Категория ${i + 1}" placeholder="Категория ${i + 1}">
+      <input type="number" id="b_pct_${i}" step="0.5" placeholder="%" aria-label="Процент">
+      <input type="text" id="b_mcc_${i}" placeholder="MCC" aria-label="MCC-коды">
+    </div>
+  `);
+  renderBatchRowsLimit();
+}
+
 function initBatchRows() {
   const container = document.getElementById('batchRows');
+  if (!container) return;
   container.innerHTML = '';
-  for (let i = 0; i < 10; i++) {
-    container.innerHTML += `
-      <div class="row-grid">
-        <input type="checkbox" id="b_from_${i}" title="От банка">
-        <input type="text" id="b_name_${i}" list="batchCategorySuggestions" class="category-dropdown" aria-label="Категория ${i + 1}" placeholder="Категория">
-        <input type="number" id="b_pct_${i}" step="0.5" placeholder="%">
-        <input type="text" id="b_mcc_${i}" placeholder="MCC">
-      </div>
-    `;
-  }
+  batchRowCount = 0;
+  addBatchRow();
 }
 
 function saveBatch() {
@@ -1031,7 +1054,7 @@ function saveBatch() {
   }
 
   let added = 0;
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < batchRowCount; i++) {
     const name = document.getElementById(`b_name_${i}`).value.trim();
     const pct = parseFloat(document.getElementById(`b_pct_${i}`).value);
     const mccRaw = document.getElementById(`b_mcc_${i}`).value.trim();
@@ -1064,6 +1087,7 @@ function saveBatch() {
   saveState();
   renderAll();
   alert(`Добавлено категорий (${added} шт.): ${getBankCardLabel(bank)}`);
+  initBatchRows();
 }
 
 // Приоритетные повседневные категории. Похожие названия объединяются

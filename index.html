@@ -724,7 +724,7 @@ function addOrUpdateDirectoryCategory(bankName, name, mccCodes) {
 // Стартовые данные из официальных материалов банков.
 // MCC добавляются только там, где банк явно опубликовал соответствие.
 // Версия нужна, чтобы импорт выполнялся один раз и не перезаписывал ручные правки.
-const OFFICIAL_DIRECTORY_SEED_VERSION = 2;
+const OFFICIAL_DIRECTORY_SEED_VERSION = 3;
 const OFFICIAL_DIRECTORY_SEED = {
   "Сбербанк": {
     source: "Правила программы «СберСпасибо», редакция от 01.04.2026",
@@ -841,7 +841,14 @@ function seedOfficialCategoryDirectory() {
   let changed = false;
   Object.entries(OFFICIAL_DIRECTORY_SEED).forEach(([bankName, bankSeed]) => {
     if (!Array.isArray(appState.categoryDirectory[bankName])) appState.categoryDirectory[bankName] = [];
-    bankSeed.categories.forEach(([name, rawCodes, description, itemSource, itemUrl]) => {
+    // Для Альфа-Банка берём полный список из документа пользователя,
+    // встроенный в DEFAULT_STATE, а не сокращённый общий список.
+    const categoriesToImport = bankName === "Альфа Банк"
+      ? (DEFAULT_STATE.banks[bankName]?.categories || []).map(([name, rawCodes, description]) =>
+          [name, rawCodes, description, "Документ пользователя «mcc Alfa.pdf», страницы 1–3", null])
+      : bankSeed.categories;
+    const replaceMcc = bankName === "Альфа Банк" || bankSeed.replaceExistingMcc;
+    categoriesToImport.forEach(([name, rawCodes, description, itemSource, itemUrl]) => {
       const codes = rawCodes ? rawCodes.split(/\s+/).filter(Boolean) : [];
       let item = appState.categoryDirectory[bankName].find(entry => normalizeCatName(entry.name) === normalizeCatName(name));
       if (!item) {
@@ -850,18 +857,18 @@ function seedOfficialCategoryDirectory() {
         changed = true;
       }
       if (!Array.isArray(item.mcc)) item.mcc = [];
-      if (bankSeed.replaceExistingMcc) {
+      if (replaceMcc) {
         if (JSON.stringify(item.mcc) !== JSON.stringify(codes)) { item.mcc = codes; changed = true; }
       } else {
         codes.forEach(code => {
           if (!item.mcc.includes(code)) { item.mcc.push(code); changed = true; }
         });
       }
-      if (description && (bankSeed.replaceExistingMcc || !item.description) && item.description !== description) {
+      if (description && (replaceMcc || !item.description) && item.description !== description) {
         item.description = description;
         changed = true;
       }
-      if (bankSeed.replaceExistingMcc) {
+      if (replaceMcc) {
         if (item.source !== (itemSource || bankSeed.source)) { item.source = itemSource || bankSeed.source; changed = true; }
         if (item.sourceUrl) { delete item.sourceUrl; changed = true; }
       } else {

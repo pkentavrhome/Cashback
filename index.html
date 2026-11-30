@@ -151,12 +151,14 @@
     .pill-off { background: #f1f5f9; color: #64748b; }
     .pill-bank { background: #fef3c7; color: #b45309; }
     .comparison-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
-    .comparison-table { border-collapse: separate; border-spacing: 0; min-width: 680px; width: 100%; font-size: 12px; }
-    .comparison-table th, .comparison-table td { padding: 10px 9px; text-align: center; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); white-space: nowrap; }
-    .comparison-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; font-weight: 800; white-space: normal; min-width: 105px; }
-    .comparison-table th:first-child, .comparison-table td:first-child { position: sticky; left: 0; z-index: 1; text-align: left; min-width: 145px; max-width: 190px; white-space: normal; background: #fff; font-weight: 700; }
+    .comparison-table { border-collapse: separate; border-spacing: 0; min-width: 560px; width: 100%; font-size: 11px; }
+    .comparison-table th, .comparison-table td { padding: 5px 6px; text-align: center; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .comparison-table thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; font-weight: 800; white-space: normal; min-width: 82px; max-width: 118px; }
+    .comparison-table th:first-child, .comparison-table td:first-child { position: sticky; left: 0; z-index: 1; text-align: left; min-width: 118px; max-width: 150px; white-space: normal; background: #fff; font-weight: 700; }
     .comparison-table thead th:first-child { z-index: 3; background: #f8fafc; }
     .comparison-table td.recommended { background: #dcfce7; color: #166534; font-weight: 900; box-shadow: inset 0 0 0 2px #22c55e; }
+    .comparison-table td.excluded { color: #94a3b8; background: #f8fafc; }
+    .comparison-table .excluded-note { display:block; font-size:9px; font-weight:600; color:#94a3b8; margin-top:1px; }
     .comparison-table tr:last-child td { border-bottom: 0; }
     .comparison-table th:last-child, .comparison-table td:last-child { border-right: 0; }
     .comparison-legend { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin:10px 0 0; }
@@ -359,9 +361,13 @@
         <input type="text" id="editCatMcc" placeholder="5411, 5499">
       </div>
     </div>
-    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:14px;cursor:pointer;">
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:9px;cursor:pointer;">
       <input type="checkbox" id="editCatFromBank">
       <span>🎁 Категория изначально от банка (не тратит слот)</span>
+    </label>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:14px;cursor:pointer;">
+      <input type="checkbox" id="editCatIgnoreRecommendations">
+      <span>Не учитывать при рекомендациях</span>
     </label>
     <div style="display:flex;gap:8px;">
       <button class="btn btn-outline" onclick="closeEditModal()">Отмена</button>
@@ -1271,11 +1277,16 @@ function addBatchRow() {
   const i = batchRowCount++;
   const container = document.getElementById('batchRows');
   container.insertAdjacentHTML('beforeend', `
-    <div class="row-grid" id="batch_row_${i}">
-      <input type="checkbox" id="b_from_${i}" title="От банка" aria-label="Категория от банка">
-      <input type="text" id="b_name_${i}" list="batchCategorySuggestions" class="category-dropdown" aria-label="Категория ${i + 1}" placeholder="Категория ${i + 1}">
-      <input type="number" id="b_pct_${i}" step="0.5" placeholder="%" aria-label="Процент">
-      <input type="text" id="b_mcc_${i}" placeholder="MCC" aria-label="MCC-коды">
+    <div id="batch_row_${i}" style="margin-bottom:7px;">
+      <div class="row-grid">
+        <input type="checkbox" id="b_from_${i}" title="От банка" aria-label="Категория от банка">
+        <input type="text" id="b_name_${i}" list="batchCategorySuggestions" class="category-dropdown" aria-label="Категория ${i + 1}" placeholder="Категория ${i + 1}">
+        <input type="number" id="b_pct_${i}" step="0.5" placeholder="%" aria-label="Процент">
+        <input type="text" id="b_mcc_${i}" placeholder="MCC" aria-label="MCC-коды">
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin:2px 0 0 24px;font-size:11px;color:var(--muted);cursor:pointer;">
+        <input type="checkbox" id="b_ignore_${i}"> Не учитывать при рекомендациях
+      </label>
     </div>
   `);
   renderBatchRowsLimit();
@@ -1307,6 +1318,7 @@ function saveBatch() {
     const pct = parseFloat(document.getElementById(`b_pct_${i}`).value);
     const mccRaw = document.getElementById(`b_mcc_${i}`).value.trim();
     const fromBank = document.getElementById(`b_from_${i}`).checked;
+    const excludeFromRecommendations = document.getElementById(`b_ignore_${i}`).checked;
 
     if (name && !isNaN(pct)) {
       const mcc = mccRaw ? mccRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
@@ -1316,7 +1328,8 @@ function saveBatch() {
         percent: pct,
         mcc,
         fromBank,
-        active: fromBank
+        active: fromBank,
+        excludeFromRecommendations
       });
       addOrUpdateDirectoryCategory(selectedBank, name, mcc);
       added++;
@@ -1324,6 +1337,7 @@ function saveBatch() {
       document.getElementById(`b_pct_${i}`).value = '';
       document.getElementById(`b_mcc_${i}`).value = '';
       document.getElementById(`b_from_${i}`).checked = false;
+      document.getElementById(`b_ignore_${i}`).checked = false;
     }
   }
 
@@ -1338,8 +1352,8 @@ function saveBatch() {
   initBatchRows();
 }
 
-// Приоритетные повседневные категории. Похожие названия объединяются
-// только для распределения рекомендаций; исходные названия в справочнике не меняются.
+// Приоритетные повседневные категории для алгоритма распределения слотов.
+// Сортировка таблицы сравнения задаётся отдельно и не меняет логику распределения.
 const RECOMMENDATION_CATEGORY_GROUPS = [
   { name: 'Супермаркеты', aliases: ['супермаркеты', 'супермаркет', 'продуктовые магазины'] },
   { name: 'Продукты', aliases: ['продукты', 'продукты питания', 'продуктовые товары'] },
@@ -1395,6 +1409,7 @@ function computeOptimalPlan() {
       stableTextCompare(a.id, b.id)
     );
     categories.forEach(cat => {
+      if (cat.excludeFromRecommendations) return;
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
@@ -1459,7 +1474,7 @@ function applyRecommendedPlan() {
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const chosenSet = plan[bankName] || new Set();
     bankData.categories.forEach(cat => {
-      cat.active = cat.fromBank ? true : chosenSet.has(cat.id);
+      cat.active = cat.excludeFromRecommendations ? false : (cat.fromBank ? true : chosenSet.has(cat.id));
     });
   }
   saveState();
@@ -1526,6 +1541,49 @@ function renderPlan() {
   });
 }
 
+const COMPARISON_CATEGORY_GROUPS = [
+  { name: 'Все покупки', aliases: ['все покупки', 'на все покупки', '1% на все покупки', 'на все'] },
+  { name: 'Супермаркеты', aliases: ['супермаркеты', 'супермаркет', 'супермаркет и продукты'] },
+  { name: 'Продукты', aliases: ['продукты', 'продукты питания', 'продуктовые магазины'] },
+  { name: 'Фастфуд и рестораны', aliases: ['фастфуд и рестораны', 'фастфуд, кафе и рестораны', 'кафе, рестораны и фастфуд', 'рестораны, кафе и фастфуд'] },
+  { name: 'Фастфуд', aliases: ['фастфуд', 'быстрое питание', 'рестораны быстрого питания'] },
+  { name: 'Рестораны', aliases: ['рестораны', 'кафе и рестораны', 'рестораны и кафе', 'рестораны, кафе и бары', 'кафе, рестораны и бары', 'кафе'] },
+  { name: 'Аптеки', aliases: ['аптеки', 'аптека', 'лекарства'] },
+  { name: 'АЗС', aliases: ['азс', 'заправки', 'автозаправки', 'топливо'] },
+  { name: 'Автозапчасти', aliases: ['автозапчасти', 'автозапчасти и аксессуары', 'запчасти для авто'] },
+  { name: 'Автоуслуги', aliases: ['автоуслуги', 'авто услуги', 'автосервисы', 'автомойки'] },
+  { name: 'Транспорт', aliases: ['транспорт', 'общественный транспорт', 'местный транспорт', 'жд билеты', 'ж/д билеты'] },
+  { name: 'Одежда и обувь', aliases: ['одежда и обувь', 'одежда', 'обувь'] },
+  { name: 'Детские товары', aliases: ['детские товары', 'товары для детей'] },
+  { name: 'Техника', aliases: ['техника', 'гаджеты и техника', 'техника и электроника'] },
+  { name: 'Электроника', aliases: ['электроника', 'электроника и бытовая техника', 'бытовая техника'] },
+  { name: 'Дом и ремонт', aliases: ['дом и ремонт', 'дом, ремонт', 'ремонт и мебель', 'товары для дома', 'дом'] },
+  { name: 'ЖКХ', aliases: ['жкх', 'коммунальные услуги', 'коммунальные платежи'] }
+];
+
+function comparisonCategoryKey(name) {
+  const normalized = normalizeCatName(name)
+    .replace(/[ё]/g, 'е')
+    .replace(/[–—]/g, '-')
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const group = COMPARISON_CATEGORY_GROUPS.find(item => item.aliases.some(alias =>
+    alias.replace(/[ё]/g, 'е').replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim() === normalized
+  ));
+  return group ? group.name : String(name || '').trim();
+}
+
+function comparisonCategorySort(a, b) {
+  const priority = new Map(COMPARISON_CATEGORY_GROUPS.map((group, index) => [group.name, index]));
+  const keyA = comparisonCategoryKey(a[1]);
+  const keyB = comparisonCategoryKey(b[1]);
+  const rankA = priority.has(keyA) ? priority.get(keyA) : Number.MAX_SAFE_INTEGER;
+  const rankB = priority.has(keyB) ? priority.get(keyB) : Number.MAX_SAFE_INTEGER;
+  if (rankA !== rankB) return rankA - rankB;
+  return String(keyA).localeCompare(String(keyB), 'ru', { sensitivity: 'base' });
+}
+
 function renderComparison() {
   const container = document.getElementById('comparisonTableContainer');
   if (!container) return;
@@ -1544,20 +1602,22 @@ function renderComparison() {
   entries.forEach(([cardKey, bankData]) => {
     const values = new Map();
     (bankData.categories || []).forEach(cat => {
-      const key = recommendationCategoryKey(cat.name);
-      if (!categoryRows.has(key)) categoryRows.set(key, cat.name);
-      const current = values.get(key) || { percent: 0, parts: [], recommended: false };
+      const key = comparisonCategoryKey(cat.name);
+      if (!categoryRows.has(key)) categoryRows.set(key, key);
+      const current = values.get(key) || { percent: 0, parts: [], recommended: false, excludedCount: 0, includedCount: 0 };
       current.percent += Number(cat.percent) || 0;
-      current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}`);
-      if (cat.fromBank || (plan[cardKey] && plan[cardKey].has(cat.id))) current.recommended = true;
+      current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}${cat.excludeFromRecommendations ? ' · не учитывать' : ''}`);
+      if (cat.excludeFromRecommendations) current.excludedCount++;
+      else {
+        current.includedCount++;
+        if (cat.fromBank || (plan[cardKey] && plan[cardKey].has(cat.id))) current.recommended = true;
+      }
       values.set(key, current);
     });
     cardValues.set(cardKey, values);
   });
 
-  const rows = Array.from(categoryRows.entries()).sort((a, b) =>
-    a[1].localeCompare(b[1], 'ru', { sensitivity: 'base' })
-  );
+  const rows = Array.from(categoryRows.entries()).sort(comparisonCategorySort);
   if (!rows.length) {
     container.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">В банках пока нет сохранённых категорий.</div>';
     return;
@@ -1569,8 +1629,11 @@ function renderComparison() {
       const value = cardValues.get(cardKey).get(key);
       if (!value) return '<td style="color:#cbd5e1;">—</td>';
       const recommended = value.recommended ? ' recommended' : '';
-      const details = value.parts.length > 1 ? `<div style="font-size:10px;font-weight:500;opacity:.8;margin-top:3px;">${escapeHtml(value.parts.join(' + '))}</div>` : '';
-      return `<td class="${recommended.trim()}">${value.percent}%${details}</td>`;
+      const excludedOnly = value.includedCount === 0 && value.excludedCount > 0;
+      const excludedClass = excludedOnly ? ' excluded' : '';
+      const details = value.parts.length > 1 ? `<div style="font-size:9px;font-weight:500;opacity:.8;margin-top:1px;">${escapeHtml(value.parts.join(' + '))}</div>` : '';
+      const note = excludedOnly ? '<span class="excluded-note">не учитывать</span>' : '';
+      return `<td class="${(recommended + excludedClass).trim()}">${value.percent}%${details}${note}</td>`;
     }).join('');
     return `<tr><td>${escapeHtml(name)}</td>${cells}</tr>`;
   }).join('');
@@ -1600,6 +1663,7 @@ function renderPay() {
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const byCat = {};
     bankData.categories.forEach(cat => {
+      if (cat.excludeFromRecommendations) return;
       if (!cat.active && !cat.fromBank) return;
       const k = normalizeCatName(cat.name);
       uniqueNames.add(cat.name);
@@ -1690,15 +1754,17 @@ function renderBanks() {
   entries.forEach(([bankName, bankData]) => {
     let rowsHtml = '';
     bankData.categories.forEach(cat => {
-      const statusBadge = cat.fromBank
-        ? `<span class="pill-status pill-bank">🎁 От банка</span>`
-        : `<span class="pill-status ${cat.active ? 'pill-on' : 'pill-off'}" onclick="toggleCatActive('${bankName}', ${cat.id})">${cat.active ? '✅ Выбрана' : '⚪ Не выбрана'}</span>`;
+      const statusBadge = cat.excludeFromRecommendations
+        ? `<span class="pill-status pill-off">Не учитывать в рекомендациях</span>`
+        : (cat.fromBank
+          ? `<span class="pill-status pill-bank">🎁 От банка</span>`
+          : `<span class="pill-status ${cat.active ? 'pill-on' : 'pill-off'}" onclick="toggleCatActive('${bankName}', ${cat.id})">${cat.active ? '✅ Выбрана' : '⚪ Не выбрана'}</span>`);
 
       rowsHtml += `
         <div class="cat-line">
           <div style="flex:1;">
             <div style="font-weight:700;font-size:14px;">${cat.name} — <span style="color:var(--primary);">${cat.percent}%</span></div>
-            <div style="display:flex;align-items:center;gap:6px;margin-top:3px;">
+            <div style="display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap;">
               ${statusBadge}
               ${cat.mcc.length ? `<span style="font-size:11px;color:var(--muted);">MCC: ${cat.mcc.join(', ')}</span>` : ''}
             </div>
@@ -1780,12 +1846,14 @@ function openEditModal(bankName, catId) {
     document.getElementById('editCatPercent').value = cat.percent;
     document.getElementById('editCatMcc').value = cat.mcc.join(', ');
     document.getElementById('editCatFromBank').checked = cat.fromBank;
+    document.getElementById('editCatIgnoreRecommendations').checked = !!cat.excludeFromRecommendations;
   } else {
     document.getElementById('modalTitle').innerText = `Новая категория (${bankName})`;
     document.getElementById('editCatName').value = '';
     document.getElementById('editCatPercent').value = '';
     document.getElementById('editCatMcc').value = '';
     document.getElementById('editCatFromBank').checked = false;
+    document.getElementById('editCatIgnoreRecommendations').checked = false;
   }
   document.getElementById('editModal').classList.remove('hidden');
 }
@@ -1801,6 +1869,7 @@ function saveEditedCategory() {
   const percent = parseFloat(document.getElementById('editCatPercent').value);
   const mccRaw = document.getElementById('editCatMcc').value.trim();
   const fromBank = document.getElementById('editCatFromBank').checked;
+  const excludeFromRecommendations = document.getElementById('editCatIgnoreRecommendations').checked;
 
   if (!name || isNaN(percent)) {
     alert('Укажите название категории и процент!');
@@ -1815,7 +1884,9 @@ function saveEditedCategory() {
       cat.percent = percent;
       cat.mcc = mcc;
       cat.fromBank = fromBank;
-      if (fromBank) cat.active = true;
+      cat.excludeFromRecommendations = excludeFromRecommendations;
+      if (fromBank && !excludeFromRecommendations) cat.active = true;
+      if (excludeFromRecommendations) cat.active = false;
     }
   } else {
     appState.banks[bankName].categories.push({
@@ -1824,7 +1895,8 @@ function saveEditedCategory() {
       percent,
       mcc,
       fromBank,
-      active: fromBank
+      active: fromBank && !excludeFromRecommendations,
+      excludeFromRecommendations
     });
   }
 

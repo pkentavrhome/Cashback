@@ -163,6 +163,19 @@
     .comparison-table th:last-child, .comparison-table td:last-child { border-right: 0; }
     .comparison-legend { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin:10px 0 0; }
     .comparison-legend-swatch { width:14px; height:14px; border-radius:4px; background:#dcfce7; border:1px solid #22c55e; flex:none; }
+    /* На широких экранах вкладка сравнения использует всю ширину окна. */
+    @media (min-width: 900px) {
+      main.container.compare-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
+      #tab-compare .comparison-scroll { overflow-x:hidden; }
+      #tab-compare .comparison-table { width:100%; min-width:0; table-layout:fixed; font-size:clamp(9px, 0.72vw, 12px); }
+      #tab-compare .comparison-table th,
+      #tab-compare .comparison-table td { padding:6px 4px; white-space:normal; overflow-wrap:anywhere; }
+      #tab-compare .comparison-table thead th { min-width:0; max-width:none; }
+      #tab-compare .comparison-table th:first-child,
+      #tab-compare .comparison-table td:first-child { width:18%; min-width:0; max-width:none; }
+      #tab-compare .comparison-table .excluded-note { font-size:clamp(8px, 0.58vw, 10px); }
+      #tab-compare .comparison-hint { display:none; }
+    }
     .directory-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
     .directory-row:last-child { border-bottom: 0; }
     .directory-actions { display:flex; gap:6px; flex-wrap:wrap; }
@@ -1672,7 +1685,7 @@ function renderComparison() {
 
   container.innerHTML = `
     <div class="card" style="padding:8px;">
-      <div style="font-size:11px;color:var(--muted);margin:0 4px 8px;">Категорий: ${rows.length} · Карт: ${entries.length}. Прокручивайте таблицу вбок, чтобы увидеть все карты.</div>
+      <div class="comparison-hint" style="font-size:11px;color:var(--muted);margin:0 4px 8px;">Категорий: ${rows.length} · Карт: ${entries.length}. Прокручивайте таблицу вбок, чтобы увидеть все карты.</div>
       <div class="comparison-scroll">
         <table class="comparison-table">
           <thead><tr><th>Категория</th>${header}</tr></thead>
@@ -1943,6 +1956,8 @@ function switchTab(tab) {
     document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
     document.getElementById(`nav-${t}`).classList.toggle('active', t === tab);
   });
+  const main = document.querySelector('main.container');
+  if (main) main.classList.toggle('compare-wide', tab === 'compare');
   renderAll();
 }
 

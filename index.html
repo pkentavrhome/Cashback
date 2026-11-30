@@ -274,6 +274,7 @@
             <option value="Райфайзен Банк">Райфайзен Банк</option>
             <option value="Ozon банк">Ozon банк</option>
           </select>
+          <input type="text" id="customBankInput" placeholder="Или введите название нового банка" maxlength="60" style="margin-top:7px;">
           <label class="label" for="cardNameInput" style="margin-top:8px;">Название карты</label>
           <input type="text" id="cardNameInput" placeholder="Например: Основная, Детская, Кредитная" value="Основная" maxlength="40">
         </div>
@@ -1166,10 +1167,27 @@ function seedOfficialCategoryDirectory() {
   return true;
 }
 
+function compareRussian(a, b) {
+  return String(a).localeCompare(String(b), 'ru', { sensitivity: 'base' });
+}
+
+function sortBankPicker() {
+  const picker = document.getElementById('bankSelect');
+  if (!picker) return;
+  const selected = picker.value;
+  const names = Array.from(picker.options).map(option => option.value).filter(Boolean).sort(compareRussian);
+  picker.innerHTML = names.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+  if (names.includes(selected)) picker.value = selected;
+}
+
 function refreshCategorySuggestions() {
   const bank = document.getElementById('bankSelect')?.value;
+  const names = getDirectoryNames(bank).slice().sort(compareRussian);
+  const options = names.map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
   const datalist = document.getElementById('batchCategorySuggestions');
-  if (datalist) datalist.innerHTML = getDirectoryNames(bank).map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
+  if (datalist) datalist.innerHTML = options;
+  const editList = document.getElementById('editCategorySuggestions');
+  if (editList) editList.innerHTML = options;
 }
 
 function escapeHtml(value) {
@@ -1193,6 +1211,7 @@ function renderDirectory() {
     ...Object.keys(appState.banks || {}).map(getBaseBankName),
     ...Object.keys(appState.categoryDirectory || {}).map(getBaseBankName)
   ]));
+  banks.sort(compareRussian);
   const previous = bankSelect.value;
   bankSelect.innerHTML = banks.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
   if (banks.includes(previous)) bankSelect.value = previous;
@@ -1301,7 +1320,20 @@ function initBatchRows() {
 }
 
 function saveBatch() {
-  const selectedBank = document.getElementById('bankSelect').value;
+  const customBankInput = document.getElementById('customBankInput');
+  const customBank = customBankInput?.value.trim() || '';
+  const selectedBank = customBank || document.getElementById('bankSelect').value;
+  if (!selectedBank) { alert('Выберите банк или введите его название.'); return; }
+  if (customBank) {
+    const picker = document.getElementById('bankSelect');
+    const existing = Array.from(picker.options).find(option => option.value.toLowerCase() === customBank.toLowerCase());
+    const bankToUse = existing ? existing.value : customBank;
+    if (!existing) picker.add(new Option(customBank, customBank));
+    sortBankPicker();
+    picker.value = bankToUse;
+    customBankInput.value = '';
+    if (!appState.categoryDirectory[bankToUse]) appState.categoryDirectory[bankToUse] = [];
+  }
   const cardName = document.getElementById('cardNameInput').value.trim() || 'Основная';
   const bank = makeCardKey(selectedBank, cardName);
   const slots = Math.max(1, parseInt(document.getElementById('bankSlotsInput').value) || 3);
@@ -1745,7 +1777,7 @@ function renderBanks() {
   const container = document.getElementById('banksList');
   container.innerHTML = '';
 
-  const entries = Object.entries(appState.banks);
+  const entries = Object.entries(appState.banks).sort((a, b) => compareRussian(getBankCardLabel(a[0]), getBankCardLabel(b[0])));
   if (entries.length === 0) {
     container.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">Список банков пуст</div>';
     return;
@@ -1837,7 +1869,7 @@ function clearAllData() {
 
 function openEditModal(bankName, catId) {
   document.getElementById('editBankName').value = bankName;
-  document.getElementById('editCategorySuggestions').innerHTML = getDirectoryNames(getBaseBankName(bankName)).map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
+  document.getElementById('editCategorySuggestions').innerHTML = getDirectoryNames(getBaseBankName(bankName)).slice().sort(compareRussian).map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
   document.getElementById('editCatId').value = catId || '';
   if (catId) {
     const cat = appState.banks[bankName].categories.find(c => c.id === catId);
@@ -1928,6 +1960,7 @@ function renderAll() {
 }
 
 initBatchRows();
+sortBankPicker();
 document.getElementById('bankSelect').addEventListener('change', refreshCategorySuggestions);
 renderAll();
 

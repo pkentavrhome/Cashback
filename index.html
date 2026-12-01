@@ -214,9 +214,11 @@
       display: flex;
       z-index: 30;
       padding-bottom: env(safe-area-inset-bottom);
+      overflow-x: auto;
     }
     .nav-btn {
-      flex: 1;
+      flex: 1 0 58px;
+      min-width: 58px;
       border: none;
       background: none;
       padding: 10px 4px;
@@ -372,6 +374,26 @@
     <div id="comparisonTableContainer"></div>
   </section>
 
+  <!-- ВКЛАДКА 6: АРХИВ -->
+  <section id="tab-archive" class="hidden">
+    <div class="card">
+      <div style="font-size:15px;font-weight:800;margin-bottom:6px;">🗄️ Архив категорий</div>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Здесь хранятся условия банков и выбранные категории за завершённые месяцы. Архив доступен только для просмотра.</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div>
+          <label class="label" for="archiveMonthSelect">Месяц</label>
+          <select id="archiveMonthSelect" onchange="archiveSelectedMonth=this.value;renderArchive()"></select>
+        </div>
+        <div>
+          <label class="label" for="archiveYearSelect">Год</label>
+          <select id="archiveYearSelect" onchange="onArchiveYearChange()"></select>
+        </div>
+      </div>
+      <div style="margin-top:10px;font-size:11px;color:var(--muted);">🔒 Архивные данные нельзя изменить или удалить из этого раздела.</div>
+    </div>
+    <div id="archiveContent"></div>
+  </section>
+
 </main>
 
 <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ / ДОБАВЛЕНИЯ ОДНОЙ КАТЕГОРИИ -->
@@ -432,6 +454,10 @@
   <button class="nav-btn" id="nav-compare" onclick="switchTab('compare')">
     <span class="nav-icon">📊</span>
     <span>Сравнение</span>
+  </button>
+  <button class="nav-btn" id="nav-archive" onclick="switchTab('archive')">
+    <span class="nav-icon">🗄️</span>
+    <span>Архив</span>
   </button>
 </nav>
   
@@ -570,6 +596,48 @@ function loadLocalState() {
 }
 
 let appState = loadLocalState();
+let archiveSelectedYear = '';
+let archiveSelectedMonth = '';
+
+function currentMonthKey(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function ensureMonthlyArchiveState() {
+  let changed = false;
+  if (!appState.archives || typeof appState.archives !== 'object' || Array.isArray(appState.archives)) {
+    appState.archives = {};
+    changed = true;
+  }
+  const nowKey = currentMonthKey();
+  if (!appState.currentPeriod) {
+    // Для уже существующих пользователей начинаем отсчёт с текущего месяца,
+    // не создавая ложный архив из данных неизвестного периода.
+    appState.currentPeriod = nowKey;
+    changed = true;
+    return changed;
+  }
+  if (String(appState.currentPeriod) < nowKey) {
+    const closedKey = String(appState.currentPeriod);
+    if (!appState.archives[closedKey]) {
+      const snapshotBanks = JSON.parse(JSON.stringify(appState.banks || {}));
+      appState.archives[closedKey] = {
+        period: closedKey,
+        savedAt: new Date().toISOString(),
+        banks: snapshotBanks
+      };
+    }
+    // Сохраняем сами карты и число слотов, но новый месяц начинаем без категорий.
+    const freshBanks = {};
+    Object.entries(appState.banks || {}).forEach(([key, data]) => {
+      freshBanks[key] = { slots: Math.max(1, Number(data?.slots) || 1), categories: [] };
+    });
+    appState.banks = freshBanks;
+    appState.currentPeriod = nowKey;
+    changed = true;
+  }
+  return changed;
+}
 
 function setSyncStatus(message, isError = false) {
   const badge = document.getElementById('offlineBadge');
@@ -2001,8 +2069,69 @@ function saveEditedCategory() {
   renderAll();
 }
 
+const ARCHIVE_MONTH_NAMES = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+
+function onArchiveYearChange() {
+  archiveSelectedYear = document.getElementById('archiveYearSelect')?.value || '';
+  archiveSelectedMonth = '';
+  renderArchive();
+}
+
+function renderArchive() {
+  const monthSelect = document.getElementById('archiveMonthSelect');
+  const yearSelect = document.getElementById('archiveYearSelect');
+  const content = document.getElementById('archiveContent');
+  if (!monthSelect || !yearSelect || !content) return;
+
+  const archiveKeys = Object.keys(appState.archives || {}).filter(key => /^\d{4}-\d{2}$/.test(key)).sort();
+  if (!archiveKeys.length) {
+    monthSelect.innerHTML = '<option value="">Нет архивов</option>';
+    yearSelect.innerHTML = '<option value="">—</option>';
+    content.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">Архив пока пуст. Данные за месяц автоматически попадут сюда при переходе на следующий месяц.</div>';
+    return;
+  }
+
+  const years = [...new Set(archiveKeys.map(key => key.slice(0,4)))].sort();
+  if (!years.includes(archiveSelectedYear)) archiveSelectedYear = years[years.length - 1];
+  yearSelect.innerHTML = years.slice().reverse().map(year => `<option value="${year}" ${year === archiveSelectedYear ? 'selected' : ''}>${year}</option>`).join('');
+  const months = archiveKeys.filter(key => key.startsWith(archiveSelectedYear + '-')).map(key => key.slice(5,7));
+  if (!months.includes(archiveSelectedMonth)) archiveSelectedMonth = months[months.length - 1] || '';
+  monthSelect.innerHTML = months.slice().reverse().map(month => `<option value="${month}" ${month === archiveSelectedMonth ? 'selected' : ''}>${ARCHIVE_MONTH_NAMES[Number(month)-1]}</option>`).join('');
+
+  const periodKey = `${archiveSelectedYear}-${archiveSelectedMonth}`;
+  const snapshot = appState.archives[periodKey];
+  if (!snapshot) {
+    content.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">За выбранный месяц архивных данных нет.</div>';
+    return;
+  }
+
+  const banks = Object.entries(snapshot.banks || {}).sort((a,b) => compareRussian(getBankCardLabel(a[0]), getBankCardLabel(b[0])));
+  if (!banks.length) {
+    content.innerHTML = `<div class="card"><div style="font-weight:800;margin-bottom:5px;">${ARCHIVE_MONTH_NAMES[Number(archiveSelectedMonth)-1]} ${archiveSelectedYear}</div><div style="color:var(--muted);font-size:13px;">В этом месяце не было добавлено банковских категорий.</div></div>`;
+    return;
+  }
+
+  let html = `<div class="card"><div class="flex-between"><strong>${ARCHIVE_MONTH_NAMES[Number(archiveSelectedMonth)-1]} ${archiveSelectedYear}</strong><span class="pill-status pill-off">🔒 Только просмотр</span></div><div style="font-size:11px;color:var(--muted);margin-top:4px;">Сохранено: ${snapshot.savedAt ? new Date(snapshot.savedAt).toLocaleDateString('ru-RU') : '—'}</div></div>`;
+  banks.forEach(([bankKey, bankData]) => {
+    const categories = Array.isArray(bankData.categories) ? bankData.categories : [];
+    const usedSlots = categories.filter(cat => !cat.fromBank && cat.manualSelected).length;
+    let rows = '';
+    categories.forEach(cat => {
+      const status = cat.fromBank
+        ? '<span class="pill-status pill-bank">🎁 От банка</span>'
+        : (cat.manualSelected
+          ? '<span class="pill-status pill-on">🔵 Выбрана вручную</span>'
+          : '<span class="pill-status pill-off">Не выбрана вручную</span>');
+      const mcc = Array.isArray(cat.mcc) && cat.mcc.length ? `<div style="font-size:11px;color:var(--muted);margin-top:3px;">MCC: ${cat.mcc.map(escapeHtml).join(', ')}</div>` : '';
+      rows += `<div class="cat-line"><div style="flex:1;min-width:0;"><div style="font-weight:700;font-size:13px;">${escapeHtml(cat.name)} — <span style="color:var(--primary);">${escapeHtml(cat.percent)}%</span></div><div style="margin-top:3px;">${status}</div>${mcc}</div></div>`;
+    });
+    html += `<div class="card"><div class="flex-between" style="padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:6px;"><span class="badge ${BANK_STYLES[getBaseBankName(bankKey)] || 'bank-vtb'}">${escapeHtml(getBankCardLabel(bankKey))}</span><span style="font-size:11px;color:var(--muted);">Слотов: ${usedSlots} из ${Math.max(1, Number(bankData.slots)||1)}</span></div>${rows || '<div style="font-size:12px;color:var(--muted);padding:8px 0;">Категорий не было</div>'}</div>`;
+  });
+  content.innerHTML = html;
+}
+
 function switchTab(tab) {
-  ['pay', 'plan', 'banks', 'directory', 'compare'].forEach(t => {
+  ['pay', 'plan', 'banks', 'directory', 'compare', 'archive'].forEach(t => {
     document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
     document.getElementById(`nav-${t}`).classList.toggle('active', t === tab);
   });
@@ -2012,6 +2141,7 @@ function switchTab(tab) {
 }
 
 function renderAll() {
+  const monthlyArchiveChanged = ensureMonthlyArchiveState();
   const cardStructureWasMigrated = migrateCardStructure();
   const directoryWasMigrated = ensureCategoryDirectory();
   const officialDirectoryWasSeeded = seedOfficialCategoryDirectory();
@@ -2021,7 +2151,8 @@ function renderAll() {
   refreshCategorySuggestions();
   renderDirectory();
   renderComparison();
-  if (cardStructureWasMigrated || directoryWasMigrated || officialDirectoryWasSeeded) saveState();
+  renderArchive();
+  if (cardStructureWasMigrated || directoryWasMigrated || officialDirectoryWasSeeded || monthlyArchiveChanged) saveState();
 }
 
 initBatchRows();

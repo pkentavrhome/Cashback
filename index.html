@@ -175,10 +175,10 @@
     .header-brand h1 { margin:0; white-space:nowrap; }
     .header-brand p { margin:2px 0 0; white-space:nowrap; }
     .header-account { display:flex; flex:0 0 auto; min-width:0; flex-direction:column; align-items:flex-end; justify-content:center; gap:4px; margin:0; }
-    .header-account-meta { display:flex; align-items:center; justify-content:flex-end; gap:6px; min-width:0; }
+    .header-account-date { display:flex; align-items:center; justify-content:flex-end; gap:7px; min-width:0; }
     .header-account #googleLoginBtn { max-width:100%; min-width:0; white-space:nowrap; text-align:center; }
     #headerCurrentDate { display:block; max-width:100%; color:rgba(255,255,255,.95); font-size:11px; font-weight:650; line-height:1.2; text-align:right; white-space:nowrap; }
-    #offlineBadge { display:block; max-width:100%; white-space:nowrap; text-align:right; font-size:10px !important; }
+    #offlineBadge { display:inline-block; max-width:100%; white-space:nowrap; text-align:right; font-size:10px !important; }
     .menu-trigger { position:absolute; left:0; top:50%; transform:translateY(-50%); z-index:2; width:36px; height:36px; border:1px solid rgba(255,255,255,.55); border-radius:10px; background:rgba(255,255,255,.14); color:#fff; font-size:21px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; }
     .tab-dropdown { position:absolute; top:calc(100% + 6px); bottom:auto; left:0; width:min(270px, calc(100vw - 32px)); background:#fff; color:var(--text); border:1px solid var(--border); border-radius:14px; padding:6px; box-shadow:0 12px 30px rgba(15,23,42,.22); z-index:60; }
     .tab-dropdown.hidden { display:none !important; }
@@ -190,7 +190,7 @@
       header h1 { font-size:15px; }
       header p { font-size:9px; }
       .header-account { gap:3px; }
-      .header-account-meta { gap:4px; }
+      .header-account-date { gap:4px; }
       .header-account #googleLoginBtn { font-size:9px; padding:4px 5px; }
       #headerCurrentDate { font-size:9px; }
       #offlineBadge { font-size:8px !important; padding:3px 5px !important; }
@@ -278,13 +278,13 @@
       <p>Умный выбор карты для оплаты</p>
     </div>
     <div class="header-account">
-      <span id="headerCurrentDate" aria-label="Текущая дата"></span>
-      <div class="header-account-meta">
-        <span id="offlineBadge" style="background:rgba(255,255,255,0.2);padding:4px 8px;border-radius:8px;">PWA</span>
-        <button id="googleLoginBtn" class="btn btn-outline btn-sm"
-          style="width:auto;background:white;margin:0;"
-          onclick="loginWithGoogle()">Войти через Google</button>
+      <div class="header-account-date">
+        <span id="headerCurrentDate" aria-label="Текущая дата"></span>
+        <span id="offlineBadge" style="background:rgba(255,255,255,0.2);padding:3px 7px;border-radius:8px;">PWA</span>
       </div>
+      <button id="googleLoginBtn" class="btn btn-outline btn-sm"
+        style="width:auto;background:white;margin:0;"
+        onclick="loginWithGoogle()">Войти через Google</button>
     </div>
   </div>
 </header>

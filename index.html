@@ -163,17 +163,32 @@
     .comparison-table th:last-child, .comparison-table td:last-child { border-right: 0; }
     .comparison-legend { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin:10px 0 0; }
     .comparison-legend-swatch { width:14px; height:14px; border-radius:4px; background:#dcfce7; border:1px solid #22c55e; flex:none; }
-    /* На широких экранах вкладка сравнения использует всю ширину окна. */
+    .header-brand { min-width:0; }
+    .header-account { display:flex; flex:0 1 52%; min-width:0; flex-direction:column; align-items:flex-end; gap:4px; }
+    .header-account #googleLoginBtn { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:center; }
+    #offlineBadge { display:block; max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:right; font-size:10px !important; }
+    @media (max-width: 520px) {
+      header { padding:12px; }
+      header .container { align-items:flex-start; }
+      .header-brand { flex:1 1 48%; }
+      header h1 { font-size:17px; }
+      header p { font-size:10px; }
+      .header-account { flex:0 1 52%; }
+      .header-account #googleLoginBtn { font-size:10px; padding:5px 7px; }
+      #offlineBadge { font-size:9px !important; padding:3px 6px !important; }
+    }
+    /* На компьютере таблица занимает 70% доступной ширины; на телефоне
+       сохраняется адаптивное отображение с горизонтальной прокруткой при необходимости. */
     @media (min-width: 900px) {
       main.container.compare-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
-      #tab-compare .comparison-scroll { overflow-x:hidden; }
-      #tab-compare .comparison-table { width:100%; min-width:0; table-layout:fixed; font-size:clamp(9px, 0.72vw, 12px); }
+      #tab-compare .comparison-scroll { width:70%; max-width:100%; margin:0 auto; overflow-x:auto; }
+      #tab-compare .comparison-table { width:100%; min-width:0; table-layout:fixed; font-size:clamp(9px, 0.68vw, 11px); }
       #tab-compare .comparison-table th,
-      #tab-compare .comparison-table td { padding:6px 4px; white-space:normal; overflow-wrap:anywhere; }
+      #tab-compare .comparison-table td { padding:5px 3px; white-space:normal; overflow-wrap:anywhere; }
       #tab-compare .comparison-table thead th { min-width:0; max-width:none; }
       #tab-compare .comparison-table th:first-child,
       #tab-compare .comparison-table td:first-child { width:18%; min-width:0; max-width:none; }
-      #tab-compare .comparison-table .excluded-note { font-size:clamp(8px, 0.58vw, 10px); }
+      #tab-compare .comparison-table .excluded-note { font-size:clamp(8px, 0.55vw, 9px); }
       #tab-compare .comparison-hint { display:none; }
     }
     .directory-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
@@ -223,17 +238,16 @@
 
 <header>
   <div class="container flex-between">
-    <div>
+    <div class="header-brand">
       <h1>💳 Кэшбэк-Гид</h1>
       <p>Умный выбор карты и планирование слотов</p>
     </div>
-    <span id="offlineBadge" style="font-size:11px;background:rgba(255,255,255,0.2);padding:4px 8px;border-radius:8px;">PWA</span>
-    <button id="googleLoginBtn"
- class="btn btn-outline btn-sm"
- style="width:auto;background:white;margin-left:8px;"
- onclick="loginWithGoogle()">
- Войти через Google
-</button>
+    <div class="header-account">
+      <button id="googleLoginBtn" class="btn btn-outline btn-sm"
+        style="width:auto;background:white;margin:0;"
+        onclick="loginWithGoogle()">Войти через Google</button>
+      <span id="offlineBadge" style="background:rgba(255,255,255,0.2);padding:4px 8px;border-radius:8px;">PWA</span>
+    </div>
   </div>
 </header>
 
@@ -1247,7 +1261,7 @@ function renderDirectory() {
         <span>MCC: ${codes.length ? escapeHtml(visibleCodes) : 'не указаны'}</span>
         ${expandable ? `<button type="button" class="btn btn-outline btn-sm" style="padding:3px 8px;" onclick="toggleDirectoryMcc('${escapeHtml(bank)}', ${Number(item.id)})">${expanded ? 'Свернуть' : `Развернуть (${codes.length})`}</button>` : ''}
       </div>
-      ${item.source ? `<div style="font-size:11px;margin-top:3px;color:var(--muted);">${item.sourceUrl ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">Источник: ${escapeHtml(item.source)}</a>` : `Источник: ${escapeHtml(item.source)}`}</div>` : ''}
+      ${item.source ? `<details class="directory-source" style="margin-top:4px;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;color:var(--primary);font-weight:600;">Развернуть источник</summary><div style="margin-top:4px;">${item.sourceUrl ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">Источник: ${escapeHtml(item.source)}</a>` : `Источник: ${escapeHtml(item.source)}`}</div></details>` : ''}
       <div class="directory-actions">
         <button class="btn btn-outline btn-sm" onclick="editDirectoryCategory('${escapeHtml(bank)}', ${Number(item.id)})">Изменить</button>
         <button class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);" onclick="deleteDirectoryCategory('${escapeHtml(bank)}', ${Number(item.id)})">Удалить</button>

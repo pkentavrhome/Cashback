@@ -1490,17 +1490,16 @@ function computeOptimalPlan() {
     });
   }
 
-  // Ручной выбор пользователя имеет приоритет и занимает слот карты.
-  const manuallyAssigned = new Set(automaticOwners);
+  // Ручной выбор пользователя имеет приоритет и занимает слот только своей карты.
+  // Он не блокирует рекомендацию этой же категории для другой карты с более высоким кэшбэком.
   for (const item of manualCandidates.filter(item => item.cat.manualSelected).sort((a, b) => stableTextCompare(a.cardKey, b.cardKey) || stableTextCompare(a.cat.name, b.cat.name))) {
     if (remainingSlots[item.cardKey] <= 0) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
     remainingSlots[item.cardKey]--;
-    manuallyAssigned.add(item.key);
   }
 
-  // Категории «От банка» не занимают слоты; ручной выбор также защищён от автоматической замены.
-  const assignedCategories = new Set(manuallyAssigned);
+  // «От банка» остаётся глобальным приоритетом, а ручной выбор не блокирует другие карты.
+  const assignedCategories = new Set(automaticOwners);
   const compareCandidates = (a, b) => {
     const breadthA = breadthByBank[a.baseBank]?.size || 0;
     const breadthB = breadthByBank[b.baseBank]?.size || 0;
@@ -1517,7 +1516,7 @@ function computeOptimalPlan() {
   for (const priorityKey of priorityKeys) {
     if (assignedCategories.has(priorityKey)) continue;
     const candidates = manualCandidates
-      .filter(item => item.key === priorityKey && remainingSlots[item.cardKey] > 0)
+      .filter(item => item.key === priorityKey && !item.cat.manualSelected && remainingSlots[item.cardKey] > 0)
       .sort(compareCandidates);
     if (!candidates.length) continue;
     const chosen = candidates[0];
@@ -1529,7 +1528,7 @@ function computeOptimalPlan() {
   // Оставшиеся слоты заполняем по проценту. При равенстве применяем
   // стабильные критерии, чтобы перестановка категорий в банке ничего не меняла.
   const remainder = manualCandidates
-    .filter(item => !assignedCategories.has(item.key) && remainingSlots[item.cardKey] > 0)
+    .filter(item => !item.cat.manualSelected && !assignedCategories.has(item.key) && remainingSlots[item.cardKey] > 0)
     .sort((a, b) => {
       if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
       const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;

@@ -158,6 +158,7 @@
     .comparison-table thead th:first-child { z-index: 3; background: #f8fafc; }
     .comparison-table td.recommended { background: #dcfce7; color: #166534; font-weight: 900; box-shadow: inset 0 0 0 2px #22c55e; }
     .comparison-table td.from-bank { background: #fef3c7; color: #92400e; font-weight: 800; }
+    .comparison-table td.manually-selected { background: #dbeafe; color: #1e40af; font-weight: 900; box-shadow: inset 0 0 0 2px #3b82f6; }
     .comparison-table .bank-slots { display:block; margin-top:3px; font-size:10px; line-height:1.2; font-weight:600; color:var(--muted); }
     .comparison-table td.excluded { color: #94a3b8; background: #f8fafc; }
     .comparison-table .excluded-note { display:block; font-size:9px; font-weight:600; color:#94a3b8; margin-top:1px; }
@@ -166,6 +167,7 @@
     .comparison-legend { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin:10px 0 0; }
     .comparison-legend-swatch { width:14px; height:14px; border-radius:4px; background:#dcfce7; border:1px solid #22c55e; flex:none; }
     .comparison-legend-swatch.from-bank { background:#fef3c7; border-color:#d97706; }
+    .comparison-legend-swatch.manual { background:#dbeafe; border-color:#3b82f6; }
     .header-brand { min-width:0; }
     .header-account { display:flex; flex:0 1 52%; min-width:0; flex-direction:column; align-items:flex-end; gap:4px; }
     .header-account #googleLoginBtn { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:center; }
@@ -362,7 +364,7 @@
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:6px;">📊 Сравнение кешбэка по картам</div>
       <p style="font-size:12px;color:var(--muted);">Все сохранённые условия банков в одной таблице. Зелёным отмечена карта, которую текущий алгоритм рекомендует для категории с учётом выбранных слотов.</p>
-      <div class="comparison-legend"><span class="comparison-legend-swatch"></span><span>Рекомендованная карта</span><span class="comparison-legend-swatch from-bank" style="margin-left:10px;"></span><span>Категория от банка</span></div>
+      <div class="comparison-legend"><span class="comparison-legend-swatch"></span><span>Рекомендованная карта</span><span class="comparison-legend-swatch from-bank" style="margin-left:10px;"></span><span>Категория от банка</span><span class="comparison-legend-swatch manual" style="margin-left:10px;"></span><span>Выбрана вручную</span></div>
     </div>
     <div id="comparisonTableContainer"></div>
   </section>
@@ -1678,9 +1680,10 @@ function renderComparison() {
     (bankData.categories || []).forEach(cat => {
       const key = comparisonCategoryKey(cat.name);
       if (!categoryRows.has(key)) categoryRows.set(key, key);
-      const current = values.get(key) || { percent: 0, parts: [], recommended: false, fromBank: false, excludedCount: 0, includedCount: 0 };
+      const current = values.get(key) || { percent: 0, parts: [], recommended: false, fromBank: false, manuallySelected: false, excludedCount: 0, includedCount: 0 };
       current.percent += Number(cat.percent) || 0;
       current.fromBank = current.fromBank || !!cat.fromBank;
+      current.manuallySelected = current.manuallySelected || (!cat.fromBank && !!cat.manualSelected);
       current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}${cat.excludeFromRecommendations ? ' · не учитывать' : ''}`);
       if (cat.excludeFromRecommendations) current.excludedCount++;
       else {
@@ -1709,11 +1712,12 @@ function renderComparison() {
       if (!value) return '<td style="color:#cbd5e1;">—</td>';
       const recommended = value.recommended ? ' recommended' : '';
       const fromBankClass = value.fromBank ? ' from-bank' : '';
+      const manualSelectedClass = value.manuallySelected ? ' manually-selected' : '';
       const excludedOnly = value.includedCount === 0 && value.excludedCount > 0;
       const excludedClass = excludedOnly ? ' excluded' : '';
       const details = value.parts.length > 1 ? `<div style="font-size:9px;font-weight:500;opacity:.8;margin-top:1px;">${escapeHtml(value.parts.join(' + '))}</div>` : '';
       const note = excludedOnly ? '<span class="excluded-note">не учитывать</span>' : '';
-      return `<td class="${(recommended + fromBankClass + excludedClass).trim()}">${value.percent}%${details}${note}</td>`;
+      return `<td class="${(recommended + fromBankClass + manualSelectedClass + excludedClass).trim()}">${value.percent}%${details}${note}</td>`;
     }).join('');
     return `<tr><td>${escapeHtml(name)}</td>${cells}</tr>`;
   }).join('');

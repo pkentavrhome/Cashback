@@ -165,6 +165,7 @@
     .comparison-table th:last-child, .comparison-table td:last-child { border-right: 0; }
     .comparison-legend { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); margin:10px 0 0; }
     .comparison-legend-swatch { width:14px; height:14px; border-radius:4px; background:#dcfce7; border:1px solid #22c55e; flex:none; }
+    .comparison-legend-swatch.from-bank { background:#fef3c7; border-color:#d97706; }
     .header-brand { min-width:0; }
     .header-account { display:flex; flex:0 1 52%; min-width:0; flex-direction:column; align-items:flex-end; gap:4px; }
     .header-account #googleLoginBtn { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:center; }
@@ -361,7 +362,7 @@
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:6px;">📊 Сравнение кешбэка по картам</div>
       <p style="font-size:12px;color:var(--muted);">Все сохранённые условия банков в одной таблице. Зелёным отмечена карта, которую текущий алгоритм рекомендует для категории с учётом выбранных слотов.</p>
-      <div class="comparison-legend"><span class="comparison-legend-swatch"></span><span>Рекомендованная карта</span></div>
+      <div class="comparison-legend"><span class="comparison-legend-swatch"></span><span>Рекомендованная карта</span><span class="comparison-legend-swatch from-bank" style="margin-left:10px;"></span><span>Категория от банка</span></div>
     </div>
     <div id="comparisonTableContainer"></div>
   </section>

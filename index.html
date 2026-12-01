@@ -176,6 +176,7 @@
     .header-brand p { margin:2px 0 0; }
     .header-account { display:flex; width:100%; min-width:0; flex-direction:column; align-items:flex-end; justify-content:flex-start; gap:5px; margin-top:10px; }
     .header-account #googleLoginBtn { max-width:100%; min-width:0; white-space:normal; overflow-wrap:anywhere; text-align:center; }
+    #headerCurrentDate { display:block; max-width:100%; color:rgba(255,255,255,.95); font-size:11px; font-weight:650; line-height:1.2; text-align:right; white-space:nowrap; }
     #offlineBadge { display:block; max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:right; font-size:10px !important; }
     .menu-trigger { position:absolute; left:0; top:auto; bottom:0; z-index:2; width:36px; height:36px; border:1px solid rgba(255,255,255,.55); border-radius:10px; background:rgba(255,255,255,.14); color:#fff; font-size:21px; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; }
     .header-brand { padding:0 42px; }
@@ -189,6 +190,7 @@
       header p { font-size:11px; }
       .header-account { gap:6px; margin-top:9px; }
       .header-account #googleLoginBtn { font-size:10px; padding:5px 7px; }
+      #headerCurrentDate { font-size:10px; }
       #offlineBadge { font-size:9px !important; padding:3px 6px !important; }
     }
     /* На компьютере таблица занимает 70% доступной ширины; на телефоне
@@ -268,6 +270,7 @@
       <p>Умный выбор карты для оплаты</p>
     </div>
     <div class="header-account">
+      <span id="headerCurrentDate" aria-label="Текущая дата"></span>
       <span id="offlineBadge" style="background:rgba(255,255,255,0.2);padding:4px 8px;border-radius:8px;">PWA</span>
       <button id="googleLoginBtn" class="btn btn-outline btn-sm"
         style="width:auto;background:white;margin:0;"
@@ -2128,6 +2131,17 @@ function toggleTabMenu(forceOpen) {
   menu.classList.toggle('hidden', !shouldOpen);
   trigger.setAttribute('aria-expanded', String(shouldOpen));
 }
+
+function updateHeaderCurrentDate() {
+  const el = document.getElementById('headerCurrentDate');
+  if (!el) return;
+  const now = new Date();
+  const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'long' }).format(now);
+  const date = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(now);
+  el.textContent = `${weekday} ${date}`;
+}
+updateHeaderCurrentDate();
+setInterval(updateHeaderCurrentDate, 60 * 1000);
 
 function switchTab(tab) {
   ['pay', 'plan', 'banks', 'directory', 'compare', 'archive'].forEach(t => {

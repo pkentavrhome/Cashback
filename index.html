@@ -157,6 +157,8 @@
     .comparison-table th:first-child, .comparison-table td:first-child { position: sticky; left: 0; z-index: 1; text-align: left; min-width: 118px; max-width: 150px; white-space: normal; background: #fff; font-weight: 700; }
     .comparison-table thead th:first-child { z-index: 3; background: #f8fafc; }
     .comparison-table td.recommended { background: #dcfce7; color: #166534; font-weight: 900; box-shadow: inset 0 0 0 2px #22c55e; }
+    .comparison-table td.from-bank { background: #fef3c7; color: #92400e; font-weight: 800; }
+    .comparison-table .bank-slots { display:block; margin-top:3px; font-size:10px; line-height:1.2; font-weight:600; color:var(--muted); }
     .comparison-table td.excluded { color: #94a3b8; background: #f8fafc; }
     .comparison-table .excluded-note { display:block; font-size:9px; font-weight:600; color:#94a3b8; margin-top:1px; }
     .comparison-table tr:last-child td { border-bottom: 0; }
@@ -1663,8 +1665,9 @@ function renderComparison() {
     (bankData.categories || []).forEach(cat => {
       const key = comparisonCategoryKey(cat.name);
       if (!categoryRows.has(key)) categoryRows.set(key, key);
-      const current = values.get(key) || { percent: 0, parts: [], recommended: false, excludedCount: 0, includedCount: 0 };
+      const current = values.get(key) || { percent: 0, parts: [], recommended: false, fromBank: false, excludedCount: 0, includedCount: 0 };
       current.percent += Number(cat.percent) || 0;
+      current.fromBank = current.fromBank || !!cat.fromBank;
       current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}${cat.excludeFromRecommendations ? ' · не учитывать' : ''}`);
       if (cat.excludeFromRecommendations) current.excludedCount++;
       else {
@@ -1682,17 +1685,22 @@ function renderComparison() {
     return;
   }
 
-  const header = entries.map(([cardKey]) => `<th>${escapeHtml(getBankCardLabel(cardKey))}</th>`).join('');
+  const header = entries.map(([cardKey, bankData]) => {
+    const selectedManualSlots = (bankData.categories || []).filter(cat => !cat.fromBank && !cat.excludeFromRecommendations && plan[cardKey] && plan[cardKey].has(cat.id)).length;
+    const totalSlots = Math.max(0, Number(bankData.slots) || 0);
+    return `<th>${escapeHtml(getBankCardLabel(cardKey))}<span class="bank-slots">Слотов: ${selectedManualSlots} из ${totalSlots}</span></th>`;
+  }).join('');
   const body = rows.map(([key, name]) => {
     const cells = entries.map(([cardKey]) => {
       const value = cardValues.get(cardKey).get(key);
       if (!value) return '<td style="color:#cbd5e1;">—</td>';
       const recommended = value.recommended ? ' recommended' : '';
+      const fromBankClass = value.fromBank ? ' from-bank' : '';
       const excludedOnly = value.includedCount === 0 && value.excludedCount > 0;
       const excludedClass = excludedOnly ? ' excluded' : '';
       const details = value.parts.length > 1 ? `<div style="font-size:9px;font-weight:500;opacity:.8;margin-top:1px;">${escapeHtml(value.parts.join(' + '))}</div>` : '';
       const note = excludedOnly ? '<span class="excluded-note">не учитывать</span>' : '';
-      return `<td class="${(recommended + excludedClass).trim()}">${value.percent}%${details}${note}</td>`;
+      return `<td class="${(recommended + fromBankClass + excludedClass).trim()}">${value.percent}%${details}${note}</td>`;
     }).join('');
     return `<tr><td>${escapeHtml(name)}</td>${cells}</tr>`;
   }).join('');

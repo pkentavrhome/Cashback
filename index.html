@@ -1251,7 +1251,8 @@ function renderDirectory() {
   const container = document.getElementById('directoryList');
   if (!bank) { container.innerHTML = '<p style="color:var(--muted);font-size:13px;">Сначала добавьте банк во вкладке «Ваши банки».</p>'; return; }
   if (!list.length) { container.innerHTML = '<p style="color:var(--muted);font-size:13px;">Пока нет категорий. Добавьте первую выше или сохраните категорию в условиях банка.</p>'; return; }
-  container.innerHTML = list.map(item => {
+  const sourceItems = list.filter(item => item.source);
+  const rowsHtml = list.map(item => {
     const codes = Array.isArray(item.mcc) ? item.mcc : [];
     const expandable = codes.length > 3;
     const expanded = expandedDirectoryMcc.has(`${bank}::${item.id}`);
@@ -1264,13 +1265,14 @@ function renderDirectory() {
         <span>MCC: ${codes.length ? escapeHtml(visibleCodes) : 'не указаны'}</span>
         ${expandable ? `<button type="button" class="btn btn-outline btn-sm" style="padding:3px 8px;" onclick="toggleDirectoryMcc('${escapeHtml(bank)}', ${Number(item.id)})">${expanded ? 'Свернуть' : `Развернуть (${codes.length})`}</button>` : ''}
       </div>
-      ${item.source ? `<details class="directory-source" style="margin-top:4px;font-size:11px;color:var(--muted);"><summary style="cursor:pointer;color:var(--primary);font-weight:600;">Развернуть источник</summary><div style="margin-top:4px;">${item.sourceUrl ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">Источник: ${escapeHtml(item.source)}</a>` : `Источник: ${escapeHtml(item.source)}`}</div></details>` : ''}
       <div class="directory-actions">
         <button class="btn btn-outline btn-sm" onclick="editDirectoryCategory('${escapeHtml(bank)}', ${Number(item.id)})">Изменить</button>
         <button class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger);" onclick="deleteDirectoryCategory('${escapeHtml(bank)}', ${Number(item.id)})">Удалить</button>
       </div>
     </div>`;
   }).join('');
+  const sourcesHtml = sourceItems.length ? `<details class="directory-source" style="margin-top:8px;font-size:12px;color:var(--muted);"><summary style="cursor:pointer;color:var(--primary);font-weight:700;">Развернуть</summary><div style="margin-top:6px;display:grid;gap:5px;">${sourceItems.map(item => `<div><b>${escapeHtml(item.name)}:</b> ${item.sourceUrl ? `<a href="${escapeHtml(item.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source)}</a>` : escapeHtml(item.source)}</div>`).join('')}</div></details>` : '';
+  container.innerHTML = rowsHtml + sourcesHtml;
 }
 
 function addDirectoryCategory() {
@@ -1483,8 +1485,17 @@ function computeOptimalPlan() {
     });
   }
 
-  // Категории «От банка» всегда остаются включёнными и уже закрывают потребность.
-  const assignedCategories = new Set(automaticOwners);
+  // Ручной выбор пользователя имеет приоритет и занимает слот карты.
+  const manuallyAssigned = new Set(automaticOwners);
+  for (const item of manualCandidates.filter(item => item.cat.manualSelected).sort((a, b) => stableTextCompare(a.cardKey, b.cardKey) || stableTextCompare(a.cat.name, b.cat.name))) {
+    if (remainingSlots[item.cardKey] <= 0) continue;
+    chosenIdsByBank[item.cardKey].add(item.cat.id);
+    remainingSlots[item.cardKey]--;
+    manuallyAssigned.add(item.key);
+  }
+
+  // Категории «От банка» не занимают слоты; ручной выбор также защищён от автоматической замены.
+  const assignedCategories = new Set(manuallyAssigned);
   const compareCandidates = (a, b) => {
     const breadthA = breadthByBank[a.baseBank]?.size || 0;
     const breadthB = breadthByBank[b.baseBank]?.size || 0;
@@ -1564,10 +1575,11 @@ function renderPlan() {
     chosenCats.forEach(c => {
       const k = normalizeCatName(c.name);
       if (!grouped[k]) {
-        grouped[k] = { name: c.name, totalPercent: 0, parts: [], fromBank: false };
+        grouped[k] = { name: c.name, totalPercent: 0, parts: [], fromBank: false, manuallySelected: false };
       }
       grouped[k].totalPercent += c.percent;
       grouped[k].fromBank = grouped[k].fromBank || !!c.fromBank;
+      grouped[k].manuallySelected = grouped[k].manuallySelected || !!c.manualSelected;
       grouped[k].parts.push(`${c.percent}%${c.fromBank ? ' (от банка)' : ''}`);
     });
 
@@ -1583,7 +1595,7 @@ function renderPlan() {
         itemsHtml += `
           <div class="cat-line">
             <div>
-              <span style="font-weight:700;font-size:14px;">${g.name}</span> ${g.fromBank ? '<span class="pill-status pill-bank">🎁 От банка</span>' : ''}${formula}
+              <span style="font-weight:700;font-size:14px;">${g.name}</span> ${g.fromBank ? '<span class="pill-status pill-bank">🎁 От банка</span>' : ''}${g.manuallySelected ? '<span class="pill-status pill-on">✅ Выбрана</span>' : ''}${formula}
             </div>
             <div style="font-weight:900;font-size:16px;color:var(--primary);">${g.totalPercent}%</div>
           </div>
@@ -1826,7 +1838,7 @@ function renderBanks() {
         ? `<span class="pill-status pill-off">Не учитывать в рекомендациях</span>`
         : (cat.fromBank
           ? `<span class="pill-status pill-bank">🎁 От банка</span>`
-          : `<span class="pill-status ${cat.active ? 'pill-on' : 'pill-off'}" onclick="toggleCatActive('${bankName}', ${cat.id})">${cat.active ? '✅ Выбрана' : '⚪ Не выбрана'}</span>`);
+          : `<span class="pill-status ${cat.manualSelected ? 'pill-on' : 'pill-off'}" onclick="toggleCatActive('${bankName}', ${cat.id})">${cat.manualSelected ? '✅ Выбрана вручную' : '⚪ Не выбрана вручную'}</span>`);
 
       rowsHtml += `
         <div class="cat-line">
@@ -1863,9 +1875,18 @@ function renderBanks() {
 }
 
 function toggleCatActive(bankName, catId) {
-  const cat = appState.banks[bankName]?.categories.find(c => c.id === catId);
+  const bankData = appState.banks[bankName];
+  const cat = bankData?.categories.find(c => c.id === catId);
   if (cat && !cat.fromBank) {
-    cat.active = !cat.active;
+    if (!cat.manualSelected) {
+      const manuallySelectedCount = (bankData.categories || []).filter(item => !item.fromBank && item.manualSelected).length;
+      if (manuallySelectedCount >= Math.max(0, Number(bankData.slots) || 0)) {
+        alert('Все слоты этой карты уже заняты. Сначала снимите выбор с другой категории.');
+        return;
+      }
+    }
+    cat.manualSelected = !cat.manualSelected;
+    cat.active = cat.manualSelected;
     saveState();
     renderAll();
   }

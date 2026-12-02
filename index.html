@@ -306,6 +306,10 @@
       <span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Активные карты на месяц</span>
       <span id="payCount" style="font-size:12px;color:var(--muted);"></span>
     </div>
+    <div class="card" style="padding:10px;margin-bottom:10px;">
+      <button class="btn btn-success" style="width:100%;" onclick="fixSuggestedCategories()">✅ Выбрать категории</button>
+      <div style="font-size:11px;color:var(--muted);margin-top:5px;">Зафиксировать текущие предложения отдельно для каждой карты. Изменить выбор можно повторным нажатием после обновления рекомендаций.</div>
+    </div>
     <div id="payList"></div>
   </section>
 
@@ -451,6 +455,11 @@
       <input type="checkbox" id="editCatFromBank">
       <span>🎁 Категория изначально от банка (не тратит слот)</span>
     </label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px;">
+      <div><label class="label" for="editCatValidFrom">Действует с</label><input type="date" id="editCatValidFrom"></div>
+      <div><label class="label" for="editCatValidTo">Действует по</label><input type="date" id="editCatValidTo"></div>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin:-5px 0 10px;">Срок действия можно указать для категории от банка. После даты окончания она автоматически перестанет отображаться в активных предложениях.</div>
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:14px;cursor:pointer;">
       <input type="checkbox" id="editCatIgnoreRecommendations">
       <span>Не учитывать при рекомендациях</span>
@@ -1524,6 +1533,25 @@ function recommendationCategoryKey(name) {
   return normalized;
 }
 
+function isCategoryInDateRange(cat) {
+  const today = new Date();
+  const localToday = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  return (!cat.validFrom || cat.validFrom <= localToday) && (!cat.validTo || cat.validTo >= localToday);
+}
+
+function fixSuggestedCategories() {
+  // Повторное нажатие пересчитывает рекомендации, а не копирует старую фиксацию.
+  Object.values(appState.banks || {}).forEach(bankData => { bankData.selectionFixed = false; });
+  const plan = computeOptimalPlan();
+  Object.entries(appState.banks || {}).forEach(([cardKey, bankData]) => {
+    bankData.fixedCategoryIds = Array.from(plan[cardKey] || []);
+    bankData.selectionFixed = true;
+  });
+  saveState();
+  renderAll();
+  alert('Предложенные категории зафиксированы отдельно для каждой карты.');
+}
+
 function computeOptimalPlan() {
   const chosenIdsByBank = {};
   const remainingSlots = {};
@@ -1542,6 +1570,14 @@ function computeOptimalPlan() {
     chosenIdsByBank[cardKey] = new Set();
     remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
     const baseBank = getBaseBankName(cardKey);
+    if (cardData.selectionFixed) {
+      const fixedIds = new Set(cardData.fixedCategoryIds || []);
+      (cardData.categories || []).forEach(cat => {
+        if (cat.fromBank && !cat.excludeFromRecommendations && isCategoryInDateRange(cat)) chosenIdsByBank[cardKey].add(cat.id);
+        else if (!cat.fromBank && !cat.excludeFromRecommendations && fixedIds.has(cat.id)) chosenIdsByBank[cardKey].add(cat.id);
+      });
+      return;
+    }
     if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
     const categories = [...(cardData.categories || [])].sort((a, b) =>
       stableTextCompare(recommendationCategoryKey(a.name), recommendationCategoryKey(b.name)) ||
@@ -1549,7 +1585,7 @@ function computeOptimalPlan() {
       stableTextCompare(a.id, b.id)
     );
     categories.forEach(cat => {
-      if (cat.excludeFromRecommendations) return;
+      if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
@@ -1622,8 +1658,10 @@ function applyRecommendedPlan() {
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const chosenSet = plan[bankName] || new Set();
     bankData.categories.forEach(cat => {
-      cat.active = cat.excludeFromRecommendations ? false : (cat.fromBank ? true : chosenSet.has(cat.id));
+      cat.active = cat.excludeFromRecommendations || !isCategoryInDateRange(cat) ? false : (cat.fromBank ? true : chosenSet.has(cat.id));
     });
+    bankData.fixedCategoryIds = Array.from(chosenSet);
+    bankData.selectionFixed = true;
   }
   saveState();
   renderAll();
@@ -1819,9 +1857,13 @@ function renderPay() {
 
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const byCat = {};
+    const fixedIds = new Set(bankData.fixedCategoryIds || []);
     bankData.categories.forEach(cat => {
-      if (cat.excludeFromRecommendations) return;
-      if (!cat.active && !cat.fromBank) return;
+      if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
+      const isSelected = bankData.selectionFixed
+        ? (cat.fromBank || fixedIds.has(cat.id))
+        : (cat.active || cat.fromBank);
+      if (!isSelected) return;
       const k = normalizeCatName(cat.name);
       uniqueNames.add(cat.name);
       if (!byCat[k]) {
@@ -1923,6 +1965,7 @@ function renderBanks() {
             <div style="font-weight:700;font-size:14px;">${cat.name} — <span style="color:var(--primary);">${cat.percent}%</span></div>
             <div style="display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap;">
               ${statusBadge}
+              ${cat.fromBank && (cat.validFrom || cat.validTo) ? `<span style="font-size:11px;color:var(--muted);">Срок: ${cat.validFrom || 'без начала'} — ${cat.validTo || 'без окончания'}</span>` : ''}
               ${cat.mcc.length ? `<span style="font-size:11px;color:var(--muted);">MCC: ${cat.mcc.join(', ')}</span>` : ''}
             </div>
           </div>
@@ -1964,6 +2007,7 @@ function toggleCatActive(bankName, catId) {
     }
     cat.manualSelected = !cat.manualSelected;
     cat.active = cat.manualSelected;
+    bankData.selectionFixed = false;
     saveState();
     renderAll();
   }
@@ -1972,6 +2016,7 @@ function toggleCatActive(bankName, catId) {
 function updateSlots(bankName, val) {
   if (appState.banks[bankName]) {
     appState.banks[bankName].slots = Math.max(1, parseInt(val) || 1);
+    appState.banks[bankName].selectionFixed = false;
     saveState();
     renderPlan();
   }
@@ -1980,6 +2025,7 @@ function updateSlots(bankName, val) {
 function deleteCat(bankName, catId) {
   if (!appState.banks[bankName]) return;
   appState.banks[bankName].categories = appState.banks[bankName].categories.filter(c => c.id !== catId);
+  appState.banks[bankName].selectionFixed = false;
   saveState();
   renderAll();
 }
@@ -2012,6 +2058,8 @@ function openEditModal(bankName, catId) {
     document.getElementById('editCatPercent').value = cat.percent;
     document.getElementById('editCatMcc').value = cat.mcc.join(', ');
     document.getElementById('editCatFromBank').checked = cat.fromBank;
+    document.getElementById('editCatValidFrom').value = cat.validFrom || '';
+    document.getElementById('editCatValidTo').value = cat.validTo || '';
     document.getElementById('editCatIgnoreRecommendations').checked = !!cat.excludeFromRecommendations;
   } else {
     document.getElementById('modalTitle').innerText = `Новая категория (${bankName})`;
@@ -2019,6 +2067,8 @@ function openEditModal(bankName, catId) {
     document.getElementById('editCatPercent').value = '';
     document.getElementById('editCatMcc').value = '';
     document.getElementById('editCatFromBank').checked = false;
+    document.getElementById('editCatValidFrom').value = '';
+    document.getElementById('editCatValidTo').value = '';
     document.getElementById('editCatIgnoreRecommendations').checked = false;
   }
   document.getElementById('editModal').classList.remove('hidden');
@@ -2035,7 +2085,13 @@ function saveEditedCategory() {
   const percent = parseFloat(document.getElementById('editCatPercent').value);
   const mccRaw = document.getElementById('editCatMcc').value.trim();
   const fromBank = document.getElementById('editCatFromBank').checked;
+  const validFrom = document.getElementById('editCatValidFrom').value;
+  const validTo = document.getElementById('editCatValidTo').value;
   const excludeFromRecommendations = document.getElementById('editCatIgnoreRecommendations').checked;
+  if (validFrom && validTo && validFrom > validTo) {
+    alert('Дата начала действия не может быть позже даты окончания.');
+    return;
+  }
 
   if (!name || isNaN(percent)) {
     alert('Укажите название категории и процент!');
@@ -2050,6 +2106,8 @@ function saveEditedCategory() {
       cat.percent = percent;
       cat.mcc = mcc;
       cat.fromBank = fromBank;
+      cat.validFrom = fromBank ? validFrom : '';
+      cat.validTo = fromBank ? validTo : '';
       cat.excludeFromRecommendations = excludeFromRecommendations;
       if (fromBank && !excludeFromRecommendations) cat.active = true;
       if (excludeFromRecommendations) cat.active = false;
@@ -2061,11 +2119,14 @@ function saveEditedCategory() {
       percent,
       mcc,
       fromBank,
+      validFrom: fromBank ? validFrom : '',
+      validTo: fromBank ? validTo : '',
       active: fromBank && !excludeFromRecommendations,
       excludeFromRecommendations
     });
   }
 
+  if (appState.banks[bankName]) appState.banks[bankName].selectionFixed = false;
   addOrUpdateDirectoryCategory(getBaseBankName(bankName), name, mcc);
   saveState();
   closeEditModal();

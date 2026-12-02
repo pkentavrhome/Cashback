@@ -67,6 +67,12 @@
       outline: none;
     }
     input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,0.15); }
+    .pay-suggestions { display:none; margin-top:6px; border:1px solid var(--border); border-radius:10px; overflow:hidden; background:#fff; box-shadow:0 6px 16px rgba(15,23,42,.08); }
+    .pay-suggestion { display:flex; flex-direction:column; gap:2px; width:100%; padding:9px 11px; border:0; border-bottom:1px solid var(--border); background:#fff; color:var(--text); text-align:left; cursor:pointer; }
+    .pay-suggestion:last-child { border-bottom:0; }
+    .pay-suggestion:active { background:#eef2ff; }
+    .pay-suggestion-main { font-size:13px; font-weight:750; }
+    .pay-suggestion-meta { font-size:11px; color:var(--muted); }
     .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .tag {
       background: #f1f5f9;
@@ -298,9 +304,10 @@
     <div class="card">
       <label class="label">Что покупаем? (категория, MCC или банк)</label>
       <div style="display:flex;gap:6px;">
-        <input type="text" id="searchInput" oninput="renderPay()" placeholder="Например: Супермаркеты, 5411, АЗС...">
+        <input type="text" id="searchInput" oninput="renderPay()" autocomplete="off" placeholder="Категория кэшбэка или MCC-код...">
         <button class="btn btn-outline btn-sm" onclick="document.getElementById('searchInput').value='';renderPay();">✕</button>
       </div>
+      <div id="paySuggestions" class="pay-suggestions" role="listbox" aria-label="Подсказки категорий и MCC"></div>
       <div class="tags" id="quickTags"></div>
     </div>
 
@@ -1915,8 +1922,88 @@ function renderComparison() {
     </div>`;
 }
 
+function getFixedPayCategoryRecords() {
+  const records = [];
+  for (const [cardKey, cardData] of Object.entries(appState.banks || {})) {
+    const fixedIds = Array.isArray(cardData.fixedCategoryIds) ? new Set(cardData.fixedCategoryIds.map(String)) : new Set();
+    (cardData.categories || []).forEach(cat => {
+      if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
+      // Категории «От банка» входят в набор автоматически; остальные — только после фиксации.
+      if (!cat.fromBank && !cat.manualSelected && !fixedIds.has(String(cat.id))) return;
+      records.push({ cardKey, bank: getBaseBankName(cardKey), label: getBankCardLabel(cardKey), cat });
+    });
+  }
+  return records;
+}
+
+function selectPaySuggestion(type, encodedValue) {
+  const input = document.getElementById('searchInput');
+  input.value = decodeURIComponent(encodedValue || '');
+  renderPay();
+  input.focus();
+}
+
+function renderPaySuggestions(rawQuery) {
+  const box = document.getElementById('paySuggestions');
+  if (!box) return;
+  const query = String(rawQuery || '').trim().toLowerCase();
+  box.innerHTML = '';
+  if (!query) { box.style.display = 'none'; return; }
+
+  const fixedRecords = getFixedPayCategoryRecords();
+  let suggestions = [];
+  if (/^\d+$/.test(query)) {
+    const seen = new Set();
+    fixedRecords.forEach(record => {
+      const directoryItems = (appState.categoryDirectory?.[record.bank] || []);
+      directoryItems.forEach(item => {
+        const codes = (Array.isArray(item.mcc) ? item.mcc : []).map(code => String(code).trim());
+        codes.filter(code => code.startsWith(query)).forEach(code => {
+          const categoryMatches = normalizeCatName(item.name) === normalizeCatName(record.cat.name) ||
+            (Array.isArray(record.cat.mcc) && record.cat.mcc.some(m => String(m).trim() === code));
+          if (!categoryMatches) return;
+          const key = `${code}::${normalizeCatName(item.name)}::${record.cardKey}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          suggestions.push({ type:'mcc', value:code, title:`MCC ${code} — ${item.name}`, meta:record.label });
+        });
+      });
+      (Array.isArray(record.cat.mcc) ? record.cat.mcc : []).map(code => String(code).trim()).filter(code => code.startsWith(query) && code !== '*').forEach(code => {
+        const key = `${code}::${normalizeCatName(record.cat.name)}::${record.cardKey}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        suggestions.push({ type:'mcc', value:code, title:`MCC ${code} — ${record.cat.name}`, meta:record.label });
+      });
+    });
+    suggestions.sort((a,b) => a.value.localeCompare(b.value) || a.title.localeCompare(b.title,'ru'));
+  } else {
+    const grouped = new Map();
+    fixedRecords.forEach(record => {
+      const name = String(record.cat.name || '').trim();
+      if (!name || !name.toLowerCase().includes(query)) return;
+      const key = normalizeCatName(name);
+      if (!grouped.has(key)) grouped.set(key, { name, cards:new Set() });
+      grouped.get(key).cards.add(record.label);
+    });
+    suggestions = Array.from(grouped.values()).map(item => ({
+      type:'category', value:item.name, title:item.name,
+      meta:Array.from(item.cards).join(' · ')
+    })).sort((a,b) => {
+      const ap = a.title.toLowerCase().startsWith(query) ? 0 : 1;
+      const bp = b.title.toLowerCase().startsWith(query) ? 0 : 1;
+      return ap-bp || a.title.localeCompare(b.title,'ru');
+    });
+  }
+
+  suggestions = suggestions.slice(0, 8);
+  if (!suggestions.length) { box.style.display = 'none'; return; }
+  box.innerHTML = suggestions.map(item => `<button type="button" class="pay-suggestion" role="option" onclick="selectPaySuggestion('${item.type}','${encodeURIComponent(item.value)}')"><span class="pay-suggestion-main">${escapeHtml(item.title)}</span><span class="pay-suggestion-meta">${escapeHtml(item.meta)}</span></button>`).join('');
+  box.style.display = 'block';
+}
+
 function renderPay() {
   const query = document.getElementById('searchInput').value.toLowerCase().trim();
+  renderPaySuggestions(query);
   const container = document.getElementById('payList');
   const tagsContainer = document.getElementById('quickTags');
   container.innerHTML = '';
@@ -1927,9 +2014,10 @@ function renderPay() {
 
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const byCat = {};
+    const fixedIds = Array.isArray(bankData.fixedCategoryIds) ? new Set(bankData.fixedCategoryIds.map(String)) : null;
     bankData.categories.forEach(cat => {
       if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
-      if (!cat.active && !cat.fromBank) return;
+      if (fixedIds ? (!cat.fromBank && !fixedIds.has(String(cat.id))) : (!cat.active && !cat.fromBank)) return;
       const k = normalizeCatName(cat.name);
       uniqueNames.add(cat.name);
       if (!byCat[k]) {
@@ -1969,10 +2057,14 @@ function renderPay() {
   // Фильтрация
   const filtered = aggregated.filter(item => {
     if (!query) return true;
-    return item.name.toLowerCase().includes(query) ||
-           item.bank.toLowerCase().includes(query) ||
-           item.mcc.some(m => m.includes(query)) ||
-           item.mcc.includes('*');
+    if (/^\d+$/.test(query)) {
+      const directoryMatch = (appState.categoryDirectory?.[getBaseBankName(item.bank)] || []).some(entry =>
+        normalizeCatName(entry.name) === normalizeCatName(item.name) &&
+        (Array.isArray(entry.mcc) ? entry.mcc : []).some(code => String(code).trim().startsWith(query))
+      );
+      return item.mcc.some(m => m.includes(query)) || item.mcc.includes('*') || directoryMatch;
+    }
+    return item.name.toLowerCase().includes(query) || item.bank.toLowerCase().includes(query) || item.mcc.some(m => m.includes(query));
   });
 
   filtered.sort((a, b) => b.percent - a.percent);

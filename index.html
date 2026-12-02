@@ -306,10 +306,6 @@
       <span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Активные карты на месяц</span>
       <span id="payCount" style="font-size:12px;color:var(--muted);"></span>
     </div>
-    <div class="card" style="padding:10px;margin-bottom:10px;">
-      <button class="btn btn-success" style="width:100%;" onclick="fixSuggestedCategories()">✅ Выбрать категории</button>
-      <div style="font-size:11px;color:var(--muted);margin-top:5px;">Зафиксировать текущие предложения отдельно для каждой карты. Изменить выбор можно повторным нажатием после обновления рекомендаций.</div>
-    </div>
     <div id="payList"></div>
   </section>
 
@@ -452,14 +448,17 @@
       </div>
     </div>
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:9px;cursor:pointer;">
-      <input type="checkbox" id="editCatFromBank">
+      <input type="checkbox" id="editCatFromBank" onchange="document.getElementById('editBankDateControls').style.display=this.checked?'block':'none'">
       <span>🎁 Категория изначально от банка (не тратит слот)</span>
     </label>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px;">
-      <div><label class="label" for="editCatValidFrom">Действует с</label><input type="date" id="editCatValidFrom"></div>
-      <div><label class="label" for="editCatValidTo">Действует по</label><input type="date" id="editCatValidTo"></div>
+    <div id="editBankDateControls" style="display:none;margin:0 0 8px 24px;">
+      <button type="button" class="btn btn-outline" id="editBankDatesToggle" onclick="toggleEditBankDates()">＋ Срок действия</button>
+      <div id="editBankDates" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 12px;">
+        <div><label class="label" for="editCatStartDate">Дата начала</label><input type="date" id="editCatStartDate"></div>
+        <div><label class="label" for="editCatEndDate">Дата окончания</label><input type="date" id="editCatEndDate"></div>
+      </div>
+      <div id="editBankDatesHint" style="font-size:11px;color:var(--muted);margin-top:5px;">Без заданного срока категория действует весь месяц.</div>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin:-5px 0 10px;">Срок действия можно указать для категории от банка. После даты окончания она автоматически перестанет отображаться в активных предложениях.</div>
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:14px;cursor:pointer;">
       <input type="checkbox" id="editCatIgnoreRecommendations">
       <span>Не учитывать при рекомендациях</span>
@@ -1395,6 +1394,49 @@ function deleteDirectoryCategory(bank, id) {
   saveState(); renderAll();
 }
 
+// Даты действия применяются только к категориям, предоставленным банком.
+function localDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+function isCategoryInDateRange(cat) {
+  if (!cat || !cat.fromBank) return true;
+  // Если срок не задан, категория от банка действует весь месяц.
+  if (!cat.startDate && !cat.endDate) return true;
+  // Для индивидуального срока обязательны обе даты.
+  if (!cat.startDate || !cat.endDate) return false;
+  const today = localDateKey();
+  return today >= cat.startDate && today <= cat.endDate;
+}
+function formatCategoryValidity(cat) {
+  if (!cat || !cat.fromBank) return '';
+  const fmt = value => value ? new Date(value + 'T00:00:00').toLocaleDateString('ru-RU') : '';
+  if (!cat.startDate && !cat.endDate) return 'Весь месяц';
+  if (cat.startDate && cat.endDate) return `Срок: ${fmt(cat.startDate)} — ${fmt(cat.endDate)}`;
+  return 'Не задана одна из дат срока действия';
+}
+function toggleBatchBankDates(index) {
+  const enabled = document.getElementById(`b_from_${index}`).checked;
+  const controls = document.getElementById(`b_date_controls_${index}`);
+  if (controls) controls.style.display = enabled ? 'block' : 'none';
+}
+function toggleBatchDateRange(index) {
+  const dates = document.getElementById(`b_dates_${index}`);
+  const button = document.getElementById(`b_dates_toggle_${index}`);
+  const opening = dates.style.display === 'none';
+  dates.style.display = opening ? 'grid' : 'none';
+  button.textContent = opening ? '− Скрыть срок действия' : '＋ Срок действия';
+}
+function toggleEditBankDates() {
+  const dates = document.getElementById('editBankDates');
+  const button = document.getElementById('editBankDatesToggle');
+  const opening = dates.style.display === 'none';
+  dates.style.display = opening ? 'grid' : 'none';
+  button.textContent = opening ? '− Скрыть срок действия' : '＋ Срок действия';
+}
+
 let batchRowCount = 0;
 const MAX_BATCH_CATEGORIES = 15;
 
@@ -1415,12 +1457,20 @@ function addBatchRow() {
   container.insertAdjacentHTML('beforeend', `
     <div id="batch_row_${i}" style="margin-bottom:7px;">
       <div class="row-grid">
-        <input type="checkbox" id="b_from_${i}" title="От банка" aria-label="Категория от банка">
+        <input type="checkbox" id="b_from_${i}" title="От банка" aria-label="Категория от банка" onchange="toggleBatchBankDates(${i})">
         <input type="text" id="b_name_${i}" list="batchCategorySuggestions" class="category-dropdown" aria-label="Категория ${i + 1}" placeholder="Категория ${i + 1}">
         <input type="number" id="b_pct_${i}" step="0.5" placeholder="%" aria-label="Процент">
         <input type="text" id="b_mcc_${i}" placeholder="MCC" aria-label="MCC-коды">
       </div>
-      <label style="display:flex;align-items:center;gap:6px;margin:2px 0 0 24px;font-size:11px;color:var(--muted);cursor:pointer;">
+      <div id="b_date_controls_${i}" style="display:none;margin:5px 0 0 24px;">
+        <button type="button" class="btn btn-outline" id="b_dates_toggle_${i}" onclick="toggleBatchDateRange(${i})">＋ Срок действия</button>
+        <div id="b_dates_${i}" style="display:none;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0 0;max-width:420px;">
+          <label style="font-size:11px;color:var(--muted);">Дата начала<input type="date" id="b_start_${i}" style="display:block;width:100%;font-size:12px;padding:5px;"></label>
+          <label style="font-size:11px;color:var(--muted);">Дата окончания<input type="date" id="b_end_${i}" style="display:block;width:100%;font-size:12px;padding:5px;"></label>
+        </div>
+        <div style="font-size:10px;color:var(--muted);margin-top:4px;">Без заданного срока категория действует весь месяц.</div>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;margin:4px 0 0 24px;font-size:11px;color:var(--muted);cursor:pointer;">
         <input type="checkbox" id="b_ignore_${i}"> Не учитывать при рекомендациях
       </label>
     </div>
@@ -1467,9 +1517,13 @@ function saveBatch() {
     const pct = parseFloat(document.getElementById(`b_pct_${i}`).value);
     const mccRaw = document.getElementById(`b_mcc_${i}`).value.trim();
     const fromBank = document.getElementById(`b_from_${i}`).checked;
+    const startDate = document.getElementById(`b_start_${i}`).value;
+    const endDate = document.getElementById(`b_end_${i}`).value;
     const excludeFromRecommendations = document.getElementById(`b_ignore_${i}`).checked;
 
     if (name && !isNaN(pct)) {
+      if (fromBank && (!!startDate !== !!endDate)) { alert(`В строке ${i + 1} укажите обе даты срока действия или оставьте обе пустыми.`); return; }
+      if (fromBank && startDate && endDate && endDate < startDate) { alert(`В строке ${i + 1} дата окончания раньше даты начала.`); return; }
       const mcc = mccRaw ? mccRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
       appState.banks[bank].categories.push({
         id: Date.now() + i,
@@ -1477,7 +1531,9 @@ function saveBatch() {
         percent: pct,
         mcc,
         fromBank,
-        active: fromBank,
+        startDate: fromBank ? startDate : '',
+        endDate: fromBank ? endDate : '',
+        active: fromBank && isCategoryInDateRange({fromBank, startDate, endDate}),
         excludeFromRecommendations
       });
       addOrUpdateDirectoryCategory(selectedBank, name, mcc);
@@ -1486,6 +1542,8 @@ function saveBatch() {
       document.getElementById(`b_pct_${i}`).value = '';
       document.getElementById(`b_mcc_${i}`).value = '';
       document.getElementById(`b_from_${i}`).checked = false;
+      document.getElementById(`b_start_${i}`).value = '';
+      document.getElementById(`b_end_${i}`).value = '';
       document.getElementById(`b_ignore_${i}`).checked = false;
     }
   }
@@ -1533,25 +1591,6 @@ function recommendationCategoryKey(name) {
   return normalized;
 }
 
-function isCategoryInDateRange(cat) {
-  const today = new Date();
-  const localToday = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
-  return (!cat.validFrom || cat.validFrom <= localToday) && (!cat.validTo || cat.validTo >= localToday);
-}
-
-function fixSuggestedCategories() {
-  // Повторное нажатие пересчитывает рекомендации, а не копирует старую фиксацию.
-  Object.values(appState.banks || {}).forEach(bankData => { bankData.selectionFixed = false; });
-  const plan = computeOptimalPlan();
-  Object.entries(appState.banks || {}).forEach(([cardKey, bankData]) => {
-    bankData.fixedCategoryIds = Array.from(plan[cardKey] || []);
-    bankData.selectionFixed = true;
-  });
-  saveState();
-  renderAll();
-  alert('Предложенные категории зафиксированы отдельно для каждой карты.');
-}
-
 function computeOptimalPlan() {
   const chosenIdsByBank = {};
   const remainingSlots = {};
@@ -1570,14 +1609,6 @@ function computeOptimalPlan() {
     chosenIdsByBank[cardKey] = new Set();
     remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
     const baseBank = getBaseBankName(cardKey);
-    if (cardData.selectionFixed) {
-      const fixedIds = new Set(cardData.fixedCategoryIds || []);
-      (cardData.categories || []).forEach(cat => {
-        if (cat.fromBank && !cat.excludeFromRecommendations && isCategoryInDateRange(cat)) chosenIdsByBank[cardKey].add(cat.id);
-        else if (!cat.fromBank && !cat.excludeFromRecommendations && fixedIds.has(cat.id)) chosenIdsByBank[cardKey].add(cat.id);
-      });
-      return;
-    }
     if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
     const categories = [...(cardData.categories || [])].sort((a, b) =>
       stableTextCompare(recommendationCategoryKey(a.name), recommendationCategoryKey(b.name)) ||
@@ -1660,8 +1691,6 @@ function applyRecommendedPlan() {
     bankData.categories.forEach(cat => {
       cat.active = cat.excludeFromRecommendations || !isCategoryInDateRange(cat) ? false : (cat.fromBank ? true : chosenSet.has(cat.id));
     });
-    bankData.fixedCategoryIds = Array.from(chosenSet);
-    bankData.selectionFixed = true;
   }
   saveState();
   renderAll();
@@ -1789,6 +1818,7 @@ function renderComparison() {
   entries.forEach(([cardKey, bankData]) => {
     const values = new Map();
     (bankData.categories || []).forEach(cat => {
+      if (!isCategoryInDateRange(cat)) return;
       const key = comparisonCategoryKey(cat.name);
       if (!categoryRows.has(key)) categoryRows.set(key, key);
       const current = values.get(key) || { percent: 0, parts: [], recommended: false, fromBank: false, manuallySelected: false, excludedCount: 0, includedCount: 0 };
@@ -1857,13 +1887,9 @@ function renderPay() {
 
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const byCat = {};
-    const fixedIds = new Set(bankData.fixedCategoryIds || []);
     bankData.categories.forEach(cat => {
       if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
-      const isSelected = bankData.selectionFixed
-        ? (cat.fromBank || fixedIds.has(cat.id))
-        : (cat.active || cat.fromBank);
-      if (!isSelected) return;
+      if (!cat.active && !cat.fromBank) return;
       const k = normalizeCatName(cat.name);
       uniqueNames.add(cat.name);
       if (!byCat[k]) {
@@ -1965,9 +1991,9 @@ function renderBanks() {
             <div style="font-weight:700;font-size:14px;">${cat.name} — <span style="color:var(--primary);">${cat.percent}%</span></div>
             <div style="display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap;">
               ${statusBadge}
-              ${cat.fromBank && (cat.validFrom || cat.validTo) ? `<span style="font-size:11px;color:var(--muted);">Срок: ${cat.validFrom || 'без начала'} — ${cat.validTo || 'без окончания'}</span>` : ''}
               ${cat.mcc.length ? `<span style="font-size:11px;color:var(--muted);">MCC: ${cat.mcc.join(', ')}</span>` : ''}
             </div>
+            ${formatCategoryValidity(cat) ? `<div style="font-size:11px;color:var(--muted);margin-top:4px;">📅 ${formatCategoryValidity(cat)}${!isCategoryInDateRange(cat) ? ' · Не действует сейчас' : ''}</div>` : ''}
           </div>
           <div>
             <button class="icon-btn" onclick="openEditModal('${bankName}', ${cat.id})" title="Редактировать">✏️</button>
@@ -2007,7 +2033,6 @@ function toggleCatActive(bankName, catId) {
     }
     cat.manualSelected = !cat.manualSelected;
     cat.active = cat.manualSelected;
-    bankData.selectionFixed = false;
     saveState();
     renderAll();
   }
@@ -2016,7 +2041,6 @@ function toggleCatActive(bankName, catId) {
 function updateSlots(bankName, val) {
   if (appState.banks[bankName]) {
     appState.banks[bankName].slots = Math.max(1, parseInt(val) || 1);
-    appState.banks[bankName].selectionFixed = false;
     saveState();
     renderPlan();
   }
@@ -2025,7 +2049,6 @@ function updateSlots(bankName, val) {
 function deleteCat(bankName, catId) {
   if (!appState.banks[bankName]) return;
   appState.banks[bankName].categories = appState.banks[bankName].categories.filter(c => c.id !== catId);
-  appState.banks[bankName].selectionFixed = false;
   saveState();
   renderAll();
 }
@@ -2058,8 +2081,8 @@ function openEditModal(bankName, catId) {
     document.getElementById('editCatPercent').value = cat.percent;
     document.getElementById('editCatMcc').value = cat.mcc.join(', ');
     document.getElementById('editCatFromBank').checked = cat.fromBank;
-    document.getElementById('editCatValidFrom').value = cat.validFrom || '';
-    document.getElementById('editCatValidTo').value = cat.validTo || '';
+    document.getElementById('editCatStartDate').value = cat.startDate || '';
+    document.getElementById('editCatEndDate').value = cat.endDate || '';
     document.getElementById('editCatIgnoreRecommendations').checked = !!cat.excludeFromRecommendations;
   } else {
     document.getElementById('modalTitle').innerText = `Новая категория (${bankName})`;
@@ -2067,10 +2090,15 @@ function openEditModal(bankName, catId) {
     document.getElementById('editCatPercent').value = '';
     document.getElementById('editCatMcc').value = '';
     document.getElementById('editCatFromBank').checked = false;
-    document.getElementById('editCatValidFrom').value = '';
-    document.getElementById('editCatValidTo').value = '';
+    document.getElementById('editCatStartDate').value = '';
+    document.getElementById('editCatEndDate').value = '';
     document.getElementById('editCatIgnoreRecommendations').checked = false;
   }
+  const isFromBank = document.getElementById('editCatFromBank').checked;
+  document.getElementById('editBankDateControls').style.display = isFromBank ? 'block' : 'none';
+  const hasCustomDates = !!(document.getElementById('editCatStartDate').value || document.getElementById('editCatEndDate').value);
+  document.getElementById('editBankDates').style.display = hasCustomDates ? 'grid' : 'none';
+  document.getElementById('editBankDatesToggle').textContent = hasCustomDates ? '− Скрыть срок действия' : '＋ Срок действия';
   document.getElementById('editModal').classList.remove('hidden');
 }
 
@@ -2085,18 +2113,16 @@ function saveEditedCategory() {
   const percent = parseFloat(document.getElementById('editCatPercent').value);
   const mccRaw = document.getElementById('editCatMcc').value.trim();
   const fromBank = document.getElementById('editCatFromBank').checked;
-  const validFrom = document.getElementById('editCatValidFrom').value;
-  const validTo = document.getElementById('editCatValidTo').value;
+  const startDate = document.getElementById('editCatStartDate').value;
+  const endDate = document.getElementById('editCatEndDate').value;
   const excludeFromRecommendations = document.getElementById('editCatIgnoreRecommendations').checked;
-  if (validFrom && validTo && validFrom > validTo) {
-    alert('Дата начала действия не может быть позже даты окончания.');
-    return;
-  }
 
   if (!name || isNaN(percent)) {
     alert('Укажите название категории и процент!');
     return;
   }
+  if (fromBank && (!!startDate !== !!endDate)) { alert('Укажите обе даты срока действия или оставьте обе пустыми.'); return; }
+  if (fromBank && startDate && endDate && endDate < startDate) { alert('Дата окончания не может быть раньше даты начала.'); return; }
   const mcc = mccRaw ? mccRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
 
   if (catId) {
@@ -2106,10 +2132,10 @@ function saveEditedCategory() {
       cat.percent = percent;
       cat.mcc = mcc;
       cat.fromBank = fromBank;
-      cat.validFrom = fromBank ? validFrom : '';
-      cat.validTo = fromBank ? validTo : '';
+      cat.startDate = fromBank ? startDate : '';
+      cat.endDate = fromBank ? endDate : '';
       cat.excludeFromRecommendations = excludeFromRecommendations;
-      if (fromBank && !excludeFromRecommendations) cat.active = true;
+      if (fromBank && !excludeFromRecommendations) cat.active = isCategoryInDateRange(cat);
       if (excludeFromRecommendations) cat.active = false;
     }
   } else {
@@ -2119,14 +2145,13 @@ function saveEditedCategory() {
       percent,
       mcc,
       fromBank,
-      validFrom: fromBank ? validFrom : '',
-      validTo: fromBank ? validTo : '',
-      active: fromBank && !excludeFromRecommendations,
+      startDate: fromBank ? startDate : '',
+      endDate: fromBank ? endDate : '',
+      active: fromBank && !excludeFromRecommendations && isCategoryInDateRange({fromBank, startDate, endDate}),
       excludeFromRecommendations
     });
   }
 
-  if (appState.banks[bankName]) appState.banks[bankName].selectionFixed = false;
   addOrUpdateDirectoryCategory(getBaseBankName(bankName), name, mcc);
   saveState();
   closeEditModal();

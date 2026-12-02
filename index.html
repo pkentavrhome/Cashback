@@ -46,6 +46,7 @@
     header h1 { font-size: 19px; font-weight: 800; }
     header p { font-size: 12px; opacity: 0.85; margin-top: 2px; }
     main { padding: 14px; }
+    .tab-page-title { font-size:17px; font-weight:800; margin:0 0 12px; color:var(--text); }
     .card {
       background: var(--card);
       border-radius: 16px;
@@ -293,6 +294,7 @@
 
   <!-- ВКЛАДКА 1: ЧЕМ ПЛАТИТЬ -->
   <section id="tab-pay">
+    <h2 class="tab-page-title" id="page-title-pay"></h2>
     <div class="card">
       <label class="label">Что покупаем? (категория, MCC или банк)</label>
       <div style="display:flex;gap:6px;">
@@ -311,6 +313,7 @@
 
   <!-- ВКЛАДКА 2: ЧТО ВЫБРАТЬ В БАНКАХ -->
   <section id="tab-plan" class="hidden">
+    <h2 class="tab-page-title" id="page-title-plan"></h2>
     <div class="card">
       <div style="font-size:14px;font-weight:700;margin-bottom:4px;">🎯 Оптимальный набор на месяц</div>
       <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">
@@ -323,6 +326,7 @@
 
   <!-- ВКЛАДКА 3: ВАШИ БАНКИ И УСЛОВИЯ -->
   <section id="tab-banks" class="hidden">
+    <h2 class="tab-page-title" id="page-title-banks"></h2>
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 15 категорий)</div>
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
@@ -369,6 +373,7 @@
 
   <!-- ВКЛАДКА 4: СПРАВОЧНИК КАТЕГОРИЙ -->
   <section id="tab-directory" class="hidden">
+    <h2 class="tab-page-title" id="page-title-directory"></h2>
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:10px;">📚 Справочник категорий и MCC</div>
       <label class="label" for="directoryBankSelect">Банк</label>
@@ -394,6 +399,7 @@
 
   <!-- ВКЛАДКА 5: СРАВНЕНИЕ КАРТ -->
   <section id="tab-compare" class="hidden">
+    <h2 class="tab-page-title" id="page-title-compare"></h2>
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:6px;">📊 Сравнение кешбэка по картам</div>
       <p style="font-size:12px;color:var(--muted);">Все сохранённые условия банков в одной таблице. Зелёным отмечена карта, которую текущий алгоритм рекомендует для категории с учётом выбранных слотов.</p>
@@ -404,6 +410,7 @@
 
   <!-- ВКЛАДКА 6: АРХИВ -->
   <section id="tab-archive" class="hidden">
+    <h2 class="tab-page-title" id="page-title-archive"></h2>
     <div class="card">
       <div style="font-size:15px;font-weight:800;margin-bottom:6px;">🗄️ Архив категорий</div>
       <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Здесь хранятся условия банков и выбранные категории за завершённые месяцы. Архив доступен только для просмотра.</p>
@@ -1615,12 +1622,21 @@ function computeOptimalPlan() {
       stableTextCompare(a.name, b.name) || percentValue({cat:b}) - percentValue({cat:a}) ||
       stableTextCompare(a.id, b.id)
     );
+    const fixedIds = Array.isArray(cardData.fixedCategoryIds) ? new Set(cardData.fixedCategoryIds.map(String)) : null;
     categories.forEach(cat => {
       if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
         automaticOwners.add(key);
+      } else if (fixedIds) {
+        // Зафиксированный банк больше не пересчитывается алгоритмом.
+        if (fixedIds.has(String(cat.id))) {
+          chosenIdsByBank[cardKey].add(cat.id);
+          // Предложенные приложением категории в зафиксированной карте
+          // сохраняют приоритет и не дублируются рекомендациями других карт.
+          if (!cat.manualSelected) automaticOwners.add(key);
+        }
       } else {
         manualCandidates.push({ cardKey, baseBank, cat, key });
         if (priorityRank.has(key)) breadthByBank[baseBank].add(key);
@@ -1697,6 +1713,19 @@ function applyRecommendedPlan() {
   switchTab('pay');
 }
 
+function togglePlanLock(bankName) {
+  const bankData = appState.banks[bankName];
+  if (!bankData) return;
+  if (Array.isArray(bankData.fixedCategoryIds)) {
+    delete bankData.fixedCategoryIds;
+  } else {
+    const currentPlan = computeOptimalPlan();
+    bankData.fixedCategoryIds = Array.from(currentPlan[bankName] || []);
+  }
+  saveState();
+  renderAll();
+}
+
 function renderPlan() {
   const container = document.getElementById('planList');
   container.innerHTML = '';
@@ -1708,9 +1737,19 @@ function renderPlan() {
     return;
   }
 
+  container.innerHTML = `
+    <div class="card" style="padding:10px 12px;">
+      <div style="font-size:11px;color:var(--muted);line-height:1.6;">
+        <span class="pill-status pill-bank">🎁 От банка</span> — категория предоставлена банком<br>
+        <span class="pill-status pill-on">✋ Выбрана вручную</span> — вы выбрали её сами<br>
+        Без пометки — категория предложена приложением
+      </div>
+    </div>`;
+
   bankEntries.forEach(([bankName, bankData]) => {
     const chosenSet = plan[bankName] || new Set();
     const chosenCats = bankData.categories.filter(c => chosenSet.has(c.id));
+    const isFixed = Array.isArray(bankData.fixedCategoryIds);
 
     // Группируем по имени категории для наглядного суммирования
     const grouped = {};
@@ -1737,7 +1776,7 @@ function renderPlan() {
         itemsHtml += `
           <div class="cat-line">
             <div>
-              <span style="font-weight:700;font-size:14px;">${g.name}</span> ${g.fromBank ? '<span class="pill-status pill-bank">🎁 От банка</span>' : ''}${g.manuallySelected ? '<span class="pill-status pill-on">✅ Выбрана</span>' : ''}${formula}
+              <span style="font-weight:700;font-size:14px;">${g.name}</span> ${g.fromBank ? '<span class="pill-status pill-bank">🎁 От банка</span>' : ''}${g.manuallySelected ? '<span class="pill-status pill-on">✋ Выбрана вручную</span>' : ''}${formula}
             </div>
             <div style="font-weight:900;font-size:16px;color:var(--primary);">${g.totalPercent}%</div>
           </div>
@@ -1747,10 +1786,11 @@ function renderPlan() {
 
     container.innerHTML += `
       <div class="card">
-        <div class="flex-between" style="margin-bottom:8px;">
+        <div class="flex-between" style="margin-bottom:8px;flex-wrap:wrap;">
           <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
-          <span style="font-size:12px;color:var(--muted);">Слотов: <b>${manualSelectedCount} из ${bankData.slots}</b></span>
+          <button type="button" class="btn ${isFixed ? 'btn-outline' : 'btn-success'} btn-sm" onclick="togglePlanLock('${bankName.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">${isFixed ? '✓ Зафиксировано · Снять' : '🔒 Зафиксировать категории'}</button>
         </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Слотов: <b>${manualSelectedCount} из ${bankData.slots}</b>${isFixed ? ' · Выбор сохранён' : ''}</div>
         ${itemsHtml}
       </div>
     `;
@@ -2049,6 +2089,9 @@ function updateSlots(bankName, val) {
 function deleteCat(bankName, catId) {
   if (!appState.banks[bankName]) return;
   appState.banks[bankName].categories = appState.banks[bankName].categories.filter(c => c.id !== catId);
+  if (Array.isArray(appState.banks[bankName].fixedCategoryIds)) {
+    appState.banks[bankName].fixedCategoryIds = appState.banks[bankName].fixedCategoryIds.filter(id => String(id) !== String(catId));
+  }
   saveState();
   renderAll();
 }
@@ -2244,6 +2287,9 @@ function switchTab(tab) {
     document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
     const menuItem = document.getElementById(`nav-${t}`);
     if (menuItem) menuItem.classList.toggle('active', t === tab);
+    const pageTitle = document.getElementById(`page-title-${t}`);
+    const menuLabel = menuItem?.querySelector('span:last-child');
+    if (pageTitle && menuLabel) pageTitle.textContent = menuLabel.textContent;
   });
   toggleTabMenu(false);
   const main = document.querySelector('main.container');
@@ -2276,6 +2322,8 @@ function renderAll() {
 }
 
 initBatchRows();
+const initialTabLabel = document.querySelector('#nav-pay span:last-child');
+if (initialTabLabel) document.getElementById('page-title-pay').textContent = initialTabLabel.textContent;
 sortBankPicker();
 document.getElementById('bankSelect').addEventListener('change', refreshCategorySuggestions);
 renderAll();

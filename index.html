@@ -4,15 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#4f46e5">
-  <meta name="application-name" content="Чем платить?">
-  <meta name="apple-mobile-web-app-title" content="Чем платить?">
+  <meta name="application-name" content="Что по кэшбэку?">
+  <meta name="apple-mobile-web-app-title" content="Что по кэшбэку?">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <title>Чем платить?</title>
+  <title>Что по кэшбэку?</title>
   <style>
     :root {
       --primary: #4f46e5;
@@ -281,7 +281,7 @@
       <button type="button" class="tab-menu-item" id="nav-archive" role="menuitem" onclick="switchTab('archive')"><span>🗄️</span><span>Архив</span></button>
     </div>
     <div class="header-brand">
-      <h1>💳 Чем платить?</h1>
+      <h1>💳 Что по кэшбэку?</h1>
       <p>Умный выбор карты для оплаты</p>
     </div>
     <div class="header-account">
@@ -2027,11 +2027,15 @@ function renderPay() {
           percent: 0,
           mcc: new Set(),
           parts: [],
-          fromBank: false
+          fromBank: false,
+          validity: new Set()
         };
       }
       byCat[k].percent += cat.percent;
       byCat[k].fromBank = byCat[k].fromBank || !!cat.fromBank;
+      if (cat.fromBank && cat.startDate && cat.endDate) {
+        byCat[k].validity.add(formatCategoryValidity(cat));
+      }
       cat.mcc.forEach(m => byCat[k].mcc.add(m));
       byCat[k].parts.push(`${cat.percent}%${cat.fromBank ? ' от банка' : ''}`);
     });
@@ -2043,7 +2047,8 @@ function renderPay() {
         percent: entry.percent,
         mcc: Array.from(entry.mcc),
         parts: entry.parts,
-        fromBank: entry.fromBank
+        fromBank: entry.fromBank,
+        validity: Array.from(entry.validity || [])
       });
     });
   }
@@ -2089,6 +2094,7 @@ function renderPay() {
             ${isBest ? '<span style="font-size:11px;font-weight:800;color:var(--primary);">🏆 Максимум</span>' : ''}
           </div>
           <div style="font-weight:800;font-size:15px;">${item.name} ${item.fromBank ? '<span class=\"pill-status pill-bank\">🎁 От банка</span>' : ''}</div>
+          ${item.validity && item.validity.length ? `<div style="font-size:11px;color:var(--muted);margin-top:3px;">📅 ${item.validity.join(' / ')}</div>` : ''}
           ${sumNote}
           ${mccText ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;">${mccText}</div>` : ''}
         </div>

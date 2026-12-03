@@ -1738,7 +1738,10 @@ function renderPlan() {
   container.innerHTML = '';
   const plan = computeOptimalPlan();
 
-  const bankEntries = Object.entries(appState.banks);
+  // Вкладка «Что выбрать?» показывает банки и карты в алфавитном порядке.
+  const bankEntries = Object.entries(appState.banks).sort((a, b) =>
+    compareRussian(getBankCardLabel(a[0]), getBankCardLabel(b[0]))
+  );
   if (bankEntries.length === 0) {
     container.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">Сначала добавьте банки во вкладке «Ваши банки»</div>';
     return;
@@ -1850,8 +1853,9 @@ function comparisonCategorySort(a, b) {
 function renderComparison() {
   const container = document.getElementById('comparisonTableContainer');
   if (!container) return;
+  // Используем тот же русский алфавитный порядок, что и во вкладке «Ваши банки».
   const entries = Object.entries(appState.banks || {}).sort((a, b) =>
-    getBankCardLabel(a[0]).localeCompare(getBankCardLabel(b[0]), 'ru', { sensitivity: 'base' })
+    compareRussian(getBankCardLabel(a[0]), getBankCardLabel(b[0]))
   );
   if (!entries.length) {
     container.innerHTML = '<div class="card" style="text-align:center;color:var(--muted);">Сначала добавьте банки и условия во вкладке «Ваши банки».</div>';

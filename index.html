@@ -684,8 +684,10 @@ function isValidAppState(state) {
     state.banks &&
     typeof state.banks === 'object' &&
     !Array.isArray(state.banks) &&
-    state.categoryDirectory && typeof state.categoryDirectory === 'object' &&
-    !Array.isArray(state.categoryDirectory);
+    // Отсутствующий справочник допустим: его можно безопасно восстановить
+    // из данных банков и официального набора. Некорректный тип по-прежнему блокируем.
+    (state.categoryDirectory == null ||
+      (typeof state.categoryDirectory === 'object' && !Array.isArray(state.categoryDirectory)));
 }
 
 function stableStateString(value) {
@@ -1376,7 +1378,10 @@ function expandMccSeedCodes(rawCodes) {
 }
 
 function seedOfficialCategoryDirectory() {
-  if (Number(appState.categoryDirectorySeedVersion || 0) >= OFFICIAL_DIRECTORY_SEED_VERSION) return false;
+  // Если версия уже отмечена как актуальная, всё равно восстанавливаем
+  // отсутствующие официальные категории. Существующие записи при этом
+  // не изменяем: сохраняем пользовательские MCC, источники и описания.
+  const alreadySeeded = Number(appState.categoryDirectorySeedVersion || 0) >= OFFICIAL_DIRECTORY_SEED_VERSION;
   ensureCategoryDirectory();
   let changed = false;
   Object.entries(OFFICIAL_DIRECTORY_SEED).forEach(([bankName, bankSeed]) => {
@@ -1392,10 +1397,21 @@ function seedOfficialCategoryDirectory() {
       const codes = rawCodes ? expandMccSeedCodes(rawCodes) : [];
       let item = appState.categoryDirectory[bankName].find(entry => normalizeCatName(entry.name) === normalizeCatName(name));
       if (!item) {
-        item = { id: Date.now() + Math.floor(Math.random() * 100000), name, mcc: [] };
+        item = {
+          id: Date.now() + Math.floor(Math.random() * 100000),
+          name,
+          mcc: codes.slice(),
+          ...(description ? { description } : {}),
+          source: itemSource || bankSeed.source,
+          ...((itemUrl || bankSeed.url) ? { sourceUrl: itemUrl || bankSeed.url } : {})
+        };
         appState.categoryDirectory[bankName].push(item);
         changed = true;
+        return;
       }
+      // Для уже заполненной версии выполняем только дозаполнение пропусков.
+      // Ничего в существующей категории не перезаписываем.
+      if (alreadySeeded) return;
       if (!Array.isArray(item.mcc)) item.mcc = [];
       if (replaceMcc) {
         if (JSON.stringify(item.mcc) !== JSON.stringify(codes)) { item.mcc = codes; changed = true; }
@@ -1417,8 +1433,11 @@ function seedOfficialCategoryDirectory() {
       }
     });
   });
-  appState.categoryDirectorySeedVersion = OFFICIAL_DIRECTORY_SEED_VERSION;
-  return true;
+  if (Number(appState.categoryDirectorySeedVersion || 0) !== OFFICIAL_DIRECTORY_SEED_VERSION) {
+    appState.categoryDirectorySeedVersion = OFFICIAL_DIRECTORY_SEED_VERSION;
+    changed = true;
+  }
+  return changed;
 }
 
 function compareRussian(a, b) {

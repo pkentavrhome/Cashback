@@ -600,9 +600,13 @@ let currentUser = null;
 let cloudReady = false;
 let applyingCloudData = false;
 let cloudUnsubscribe = null;
+let syncBlocked = false;
+let syncInitializedUid = null;
+let localStateWasSaved = false;
 
-// Сначала восстанавливаем данные этого устройства.
-// Если локального сохранения нет или оно повреждено, используем начальные данные.
+// Сначала восстанавливаем данные этого устройства. Важно отличать реальное
+// локальное сохранение от DEFAULT_STATE: начальные данные нельзя автоматически
+// отправлять в облако вместо пользовательских.
 function loadLocalState() {
   try {
     const saved = localStorage.getItem('cashbackGuideStateV2');
@@ -610,6 +614,7 @@ function loadLocalState() {
       const parsed = JSON.parse(saved);
       if (parsed && parsed.banks && typeof parsed.banks === 'object' &&
           !Array.isArray(parsed.banks)) {
+        localStateWasSaved = true;
         return parsed;
       }
       console.warn('Локальные данные Cashback имеют неверный формат. Используются начальные данные.');
@@ -617,6 +622,7 @@ function loadLocalState() {
   } catch (error) {
     console.error('Не удалось прочитать локальные данные Cashback:', error);
   }
+  localStateWasSaved = false;
   return JSON.parse(JSON.stringify(DEFAULT_STATE));
 }
 
@@ -677,18 +683,65 @@ function isValidAppState(state) {
     typeof state === 'object' &&
     state.banks &&
     typeof state.banks === 'object' &&
-    !Array.isArray(state.banks);
+    !Array.isArray(state.banks) &&
+    state.categoryDirectory && typeof state.categoryDirectory === 'object' &&
+    !Array.isArray(state.categoryDirectory);
 }
 
-function saveState() {
+function stableStateString(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableStateString).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key =>
+      JSON.stringify(key) + ':' + stableStateString(value[key])
+    ).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function statesAreEqual(a, b) {
+  try { return stableStateString(a) === stableStateString(b); }
+  catch (error) { return false; }
+}
+
+function storeLocalState(state) {
   try {
-    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(state));
+    localStateWasSaved = true;
+    return true;
   } catch (error) {
     console.error('Ошибка локального сохранения:', error);
     setSyncStatus('Ошибка на устройстве', true);
+    return false;
   }
+}
 
-  if (!currentUser || !cloudReady || applyingCloudData) return;
+function writeStateToCloud(docRef, state, successMessage) {
+  // Полная запись разрешена только после явного разрешения конфликта.
+  syncBlocked = false;
+  cloudReady = false;
+  setSyncStatus('Сохранение…');
+  return docRef.set({
+    state: state,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  }).then(() => {
+    cloudReady = true;
+    syncBlocked = false;
+    setSyncStatus(successMessage || 'Синхронизировано');
+  }).catch(error => {
+    cloudReady = false;
+    syncBlocked = true;
+    console.error('Ошибка сохранения Firebase:', error);
+    setSyncStatus('Ошибка облака — запись остановлена', true);
+    alert('Не удалось сохранить данные в облако. Локальная копия сохранена; повторная запись остановлена до проверки подключения.');
+  });
+}
+
+function saveState() {
+  const localSaved = storeLocalState(appState);
+  if (!localSaved) return;
+
+  // При конфликте или ошибке облака запрещаем любые автоматические записи.
+  if (!currentUser || !cloudReady || applyingCloudData || syncBlocked) return;
 
   setSyncStatus('Сохранение…');
   db.collection('users')
@@ -702,8 +755,10 @@ function saveState() {
     .then(() => setSyncStatus('Синхронизировано'))
     .catch(error => {
       console.error('Ошибка сохранения Firebase:', error);
-      setSyncStatus('Ошибка облака', true);
-      alert('Не удалось сохранить данные в облако. Проверь подключение и правила Firestore.');
+      cloudReady = false;
+      syncBlocked = true;
+      setSyncStatus('Ошибка облака — запись остановлена', true);
+      alert('Не удалось сохранить данные в облако. Локальная копия сохранена; запись в облако остановлена до проверки.');
     });
 }
 
@@ -737,6 +792,8 @@ auth.onAuthStateChanged(user => {
   if (!user) {
     currentUser = null;
     cloudReady = false;
+    syncBlocked = false;
+    syncInitializedUid = null;
 
     if (cloudUnsubscribe) {
       cloudUnsubscribe();
@@ -751,9 +808,11 @@ auth.onAuthStateChanged(user => {
 
   currentUser = user;
   cloudReady = false;
+  syncBlocked = false;
+  syncInitializedUid = null;
   btn.textContent = 'Выйти (' + (user.email || 'Google') + ')';
   btn.onclick = logoutFromGoogle;
-  setSyncStatus('Загрузка облака…');
+  setSyncStatus('Проверка данных…');
 
   if (cloudUnsubscribe) cloudUnsubscribe();
 
@@ -763,62 +822,129 @@ auth.onAuthStateChanged(user => {
     .doc('main');
 
   cloudUnsubscribe = docRef.onSnapshot(snapshot => {
-    if (snapshot.exists) {
-      const remoteState = snapshot.data() && snapshot.data().state;
+    // Первое событие для пользователя — сверка двух копий. Ни одна копия
+    // не перезаписывает другую без явного решения пользователя.
+    if (syncInitializedUid !== user.uid) {
+      syncInitializedUid = user.uid;
 
-      if (isValidAppState(remoteState)) {
-        // Существующие данные в облаке имеют приоритет и загружаются на устройство.
-        applyingCloudData = true;
-        appState = remoteState;
-
-        try {
-          localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
-        } catch (error) {
-          console.error('Ошибка локального сохранения облачных данных:', error);
+      if (snapshot.exists) {
+        const remoteState = snapshot.data() && snapshot.data().state;
+        if (!isValidAppState(remoteState)) {
+          syncBlocked = true;
+          cloudReady = false;
+          setSyncStatus('Облачные данные требуют проверки', true);
+          alert('В облаке найдено состояние приложения неизвестного или неполного формата. Автоматическая синхронизация остановлена, чтобы не перезаписать данные.');
+          return;
         }
 
+        if (localStateWasSaved && !statesAreEqual(appState, remoteState)) {
+          syncBlocked = true;
+          cloudReady = false;
+          setSyncStatus('Нужно выбрать копию данных', true);
+          const keepLocal = confirm(
+            'Данные на этом устройстве отличаются от данных в облаке.\n\n' +
+            'ОК — оставить данные ЭТОГО устройства и записать их в облако.\n' +
+            'Отмена — загрузить данные ИЗ ОБЛАКА на это устройство.\n\n' +
+            'Пока вы не выберете вариант, автоматическая синхронизация заблокирована.'
+          );
+
+          if (keepLocal) {
+            writeStateToCloud(docRef, appState, 'Данные этого устройства сохранены в облаке');
+          } else {
+            applyingCloudData = true;
+            appState = remoteState;
+            const stored = storeLocalState(appState);
+            applyingCloudData = false;
+            if (!stored) {
+              syncBlocked = true;
+              cloudReady = false;
+              return;
+            }
+            syncBlocked = false;
+            cloudReady = true;
+            setSyncStatus('Загружена облачная копия');
+            renderAll();
+          }
+          return;
+        }
+
+        // Если локальной копии ещё не было — безопасно загружаем существующую
+        // облачную. Если копии совпадают, просто продолжаем работу.
+        applyingCloudData = true;
+        appState = remoteState;
+        const stored = storeLocalState(appState);
         applyingCloudData = false;
+        if (!stored) {
+          syncBlocked = true;
+          cloudReady = false;
+          return;
+        }
+        syncBlocked = false;
         cloudReady = true;
         setSyncStatus('Синхронизировано');
         renderAll();
-      } else {
-        // Документ существует, но данных в нём нет или формат неверный:
-        // не заменяем локальные данные пустым состоянием.
-        console.warn('В Firestore найден документ без корректного состояния. Загружаем локальные данные.');
-        docRef.set({
-          state: appState,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }).then(() => {
-          cloudReady = true;
-          setSyncStatus('Локальные данные загружены в облако');
-          renderAll();
-        }).catch(error => {
-          console.error('Ошибка переноса локальных данных в Firebase:', error);
-          setSyncStatus('Ошибка облака', true);
-        });
+        return;
       }
-    } else {
-      // Первое подключение: если облачного документа нет, переносим туда
-      // восстановленное локальное состояние, а не DEFAULT_STATE.
-      docRef.set({
-        state: appState,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }).then(() => {
-        cloudReady = true;
-        setSyncStatus('Данные загружены в облако');
-        renderAll();
-      }).catch(error => {
-        console.error('Ошибка создания базы:', error);
-        setSyncStatus('Ошибка облака', true);
-      });
+
+      // Облачного документа нет. Не создаём его из DEFAULT_STATE автоматически.
+      if (!localStateWasSaved) {
+        syncBlocked = true;
+        cloudReady = false;
+        setSyncStatus('Нет облачной копии — требуется подтверждение', true);
+        const createCloud = confirm(
+          'В облаке пока нет документа с данными. На устройстве нет сохранённой пользовательской копии.\n\n' +
+          'ОК — создать облачный документ из текущего состояния приложения.\n' +
+          'Отмена — пока не включать синхронизацию.'
+        );
+        if (createCloud) {
+          storeLocalState(appState);
+          writeStateToCloud(docRef, appState, 'Создана первая облачная копия');
+        }
+        return;
+      }
+
+      syncBlocked = true;
+      cloudReady = false;
+      setSyncStatus('Облачная копия отсутствует — нужна проверка', true);
+      const uploadLocal = confirm(
+        'Облачный документ не найден, но на этом устройстве есть сохранённые данные.\n\n' +
+        'ОК — создать облачную копию из данных ЭТОГО устройства.\n' +
+        'Отмена — оставить данные только на устройстве и остановить синхронизацию.'
+      );
+      if (uploadLocal) {
+        writeStateToCloud(docRef, appState, 'Локальная копия загружена в облако');
+      }
+      return;
+    }
+
+    // Последующие события: внешнее изменение (например, с другого устройства)
+    // не принимается молча, если состояние расходится с текущим.
+    if (snapshot.exists) {
+      const remoteState = snapshot.data() && snapshot.data().state;
+      if (!isValidAppState(remoteState)) {
+        syncBlocked = true;
+        cloudReady = false;
+        setSyncStatus('Облачные данные требуют проверки', true);
+        return;
+      }
+      if (!statesAreEqual(appState, remoteState)) {
+        syncBlocked = true;
+        cloudReady = false;
+        setSyncStatus('Изменения на другом устройстве — нужна сверка', true);
+        alert('Обнаружены изменения в облаке, отличающиеся от данных на этом устройстве. Автоматическая перезапись остановлена. Перезагрузите страницу и внимательно выберите нужную копию.');
+        return;
+      }
+      cloudReady = true;
+      syncBlocked = false;
+      setSyncStatus('Синхронизировано');
     }
   }, error => {
     console.error('Ошибка Firestore:', error);
     cloudReady = false;
-    setSyncStatus('Ошибка облака', true);
+    syncBlocked = true;
+    setSyncStatus('Ошибка облака — запись остановлена', true);
   });
 });
-
 
 // Карты одного банка хранятся отдельно, но используют общий справочник банка.
 const CARD_KEY_SEPARATOR = '::';

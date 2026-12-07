@@ -265,24 +265,6 @@
     .modal-box { background: #fff; border-radius: 16px; padding: 16px; width: 100%; max-width: 420px; }
     .flex-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .icon-btn { background: none; border: none; font-size: 16px; cursor: pointer; padding: 4px; }
-  
-    @media (max-width: 767px), (pointer: coarse) {
-      #databaseControls { display:none !important; }
-    }
-    .phone-readonly #tab-banks > .card:first-of-type,
-    .phone-readonly #tab-banks > .flex-between button,
-    .phone-readonly #tab-plan .btn-success,
-    .phone-readonly #tab-directory > .card:first-of-type > div[style*="margin-top:14px"] {
-      display:none !important;
-    }
-    .phone-readonly #banksList button { display:none !important; }
-    .phone-readonly #banksList input,
-    .phone-readonly #banksList .pill-status[onclick] {
-      pointer-events:none !important;
-      opacity:.65;
-    }
-    .phone-readonly #directoryList button[onclick^="editDirectoryCategory"],
-    .phone-readonly #directoryList button[onclick^="deleteDirectoryCategory"] { display:none !important; }
   </style>
 </head>
 <body>
@@ -315,17 +297,6 @@
 </header>
 
 <main class="container">
-  <section id="databaseControls" class="card" style="margin-bottom:14px;display:none;">
-    <div style="font-weight:800;font-size:15px;margin-bottom:8px;">🗄️ Управление базой данных</div>
-    <div style="display:flex;flex-wrap:wrap;gap:8px;">
-      <button class="btn btn-primary btn-sm" type="button" onclick="saveCloudData()">☁️ Сохранить данные в облако</button>
-      <button class="btn btn-outline btn-sm" type="button" onclick="loadCloudData()">⬇️ Загрузить данные из облака</button>
-      <button class="btn btn-outline btn-sm" type="button" onclick="exportDatabase()">📤 Экспорт базы данных</button>
-      <button class="btn btn-outline btn-sm" type="button" onclick="document.getElementById('databaseImportFile').click()">📥 Импорт базы данных</button>
-      <input id="databaseImportFile" type="file" accept=".json,application/json" style="display:none" onchange="importDatabaseFile(event)">
-    </div>
-    <p style="font-size:12px;color:var(--muted);margin:9px 0 0;">Изменения сохраняются на этом компьютере автоматически. В облако они попадут только после нажатия кнопки.</p>
-  </section>
 
   <!-- ВКЛАДКА 1: ЧЕМ ПЛАТИТЬ -->
   <section id="tab-pay">
@@ -629,14 +600,9 @@ let currentUser = null;
 let cloudReady = false;
 let applyingCloudData = false;
 let cloudUnsubscribe = null;
-let syncBlocked = false;
-let syncInitializedUid = null;
-let localStateWasSaved = false;
-let phoneCloudLoadedUid = null;
 
-// Сначала восстанавливаем данные этого устройства. Важно отличать реальное
-// локальное сохранение от DEFAULT_STATE: начальные данные нельзя автоматически
-// отправлять в облако вместо пользовательских.
+// Сначала восстанавливаем данные этого устройства.
+// Если локального сохранения нет или оно повреждено, используем начальные данные.
 function loadLocalState() {
   try {
     const saved = localStorage.getItem('cashbackGuideStateV2');
@@ -644,7 +610,6 @@ function loadLocalState() {
       const parsed = JSON.parse(saved);
       if (parsed && parsed.banks && typeof parsed.banks === 'object' &&
           !Array.isArray(parsed.banks)) {
-        localStateWasSaved = true;
         return parsed;
       }
       console.warn('Локальные данные Cashback имеют неверный формат. Используются начальные данные.');
@@ -652,7 +617,6 @@ function loadLocalState() {
   } catch (error) {
     console.error('Не удалось прочитать локальные данные Cashback:', error);
   }
-  localStateWasSaved = false;
   return JSON.parse(JSON.stringify(DEFAULT_STATE));
 }
 
@@ -713,149 +677,34 @@ function isValidAppState(state) {
     typeof state === 'object' &&
     state.banks &&
     typeof state.banks === 'object' &&
-    !Array.isArray(state.banks) &&
-    // Отсутствующий справочник допустим: его можно безопасно восстановить
-    // из данных банков и официального набора. Некорректный тип по-прежнему блокируем.
-    (state.categoryDirectory == null ||
-      (typeof state.categoryDirectory === 'object' && !Array.isArray(state.categoryDirectory)));
-}
-
-function stableStateString(value) {
-  if (Array.isArray(value)) return '[' + value.map(stableStateString).join(',') + ']';
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).sort().map(key =>
-      JSON.stringify(key) + ':' + stableStateString(value[key])
-    ).join(',') + '}';
-  }
-  return JSON.stringify(value);
-}
-
-function statesAreEqual(a, b) {
-  try { return stableStateString(a) === stableStateString(b); }
-  catch (error) { return false; }
-}
-
-function storeLocalState(state) {
-  try {
-    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(state));
-    localStateWasSaved = true;
-    return true;
-  } catch (error) {
-    console.error('Ошибка локального сохранения:', error);
-    setSyncStatus('Ошибка на устройстве', true);
-    return false;
-  }
+    !Array.isArray(state.banks);
 }
 
 function saveState() {
-  // Локальное сохранение остаётся автоматическим на обоих устройствах.
-  // Запись в Firebase выполняется только отдельной кнопкой на компьютере.
-  storeLocalState(appState);
-}
-
-function isComputerMode() {
-  return window.matchMedia('(min-width: 768px) and (pointer: fine)').matches;
-}
-
-function requireComputerEdit() {
-  if (!isComputerMode()) {
-    alert('Редактирование доступно только на компьютере. На телефоне приложение работает в режиме просмотра.');
-    return false;
-  }
-  return true;
-}
-
-function updateDeviceModeUI() {
-  const computer = isComputerMode();
-  const controls = document.getElementById('databaseControls');
-  if (controls) controls.style.display = computer ? 'block' : 'none';
-  document.body.classList.toggle('phone-readonly', !computer);
-  if (!computer) {
-    const modal = document.getElementById('editModal');
-    if (modal) modal.classList.add('hidden');
-  }
-}
-
-function getCloudDocRef() {
-  if (!currentUser) throw new Error('Сначала войдите через Google.');
-  return db.collection('users').doc(currentUser.uid).collection('appData').doc('main');
-}
-
-async function saveCloudData() {
-  if (!requireComputerEdit()) return;
-  if (!currentUser) { alert('Сначала войдите через Google.'); return; }
-  if (!isValidAppState(appState)) { alert('Текущая база имеет неверный формат. Сохранение остановлено.'); return; }
-  if (!confirm('Сохранить текущую базу с этого компьютера в облако?\n\nОблачная копия будет заменена текущими данными компьютера.')) return;
   try {
-    setSyncStatus('Сохранение в облако…');
-    await getCloudDocRef().set({state: appState, updatedAt: firebase.firestore.FieldValue.serverTimestamp()});
-    cloudReady = true; syncBlocked = false;
-    setSyncStatus('Сохранено в облако');
-    alert('База данных сохранена в облако.');
+    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
   } catch (error) {
-    console.error('Ошибка сохранения Firebase:', error);
-    setSyncStatus('Ошибка облака', true);
-    alert('Не удалось сохранить базу в облако: ' + (error.message || error));
+    console.error('Ошибка локального сохранения:', error);
+    setSyncStatus('Ошибка на устройстве', true);
   }
-}
 
-async function loadCloudData() {
-  if (!requireComputerEdit()) return;
-  if (!currentUser) { alert('Сначала войдите через Google.'); return; }
-  if (!confirm('Загрузить базу из облака на этот компьютер?\n\nТекущие локальные данные будут заменены. Перед этим при необходимости сделайте экспорт.')) return;
-  try {
-    setSyncStatus('Загрузка из облака…');
-    const snapshot = await getCloudDocRef().get();
-    if (!snapshot.exists) { setSyncStatus('В облаке нет базы', true); alert('В облаке пока нет сохранённой базы.'); return; }
-    const remoteState = snapshot.data()?.state;
-    if (!isValidAppState(remoteState)) { setSyncStatus('Ошибка формата облака', true); alert('Облачная база имеет неверный формат. Локальные данные не изменены.'); return; }
-    appState = JSON.parse(JSON.stringify(remoteState));
-    if (!storeLocalState(appState)) return;
-    cloudReady = true; syncBlocked = false;
-    setSyncStatus('Загружено из облака');
-    renderAll();
-    alert('База данных загружена из облака.');
-  } catch (error) {
-    console.error('Ошибка загрузки Firebase:', error);
-    setSyncStatus('Ошибка облака', true);
-    alert('Не удалось загрузить базу из облака: ' + (error.message || error));
-  }
-}
+  if (!currentUser || !cloudReady || applyingCloudData) return;
 
-function exportDatabase() {
-  if (!requireComputerEdit()) return;
-  const payload = {format:'chempay-database', version:1, exportedAt:new Date().toISOString(), state:appState};
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `chempay-database-${new Date().toISOString().slice(0,10)}.json`;
-  document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-  setSyncStatus('Экспорт создан');
-}
-
-function importDatabaseFile(event) {
-  if (!requireComputerEdit()) { event.target.value=''; return; }
-  const file = event.target.files?.[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const parsed = JSON.parse(String(reader.result || ''));
-      const imported = parsed?.format === 'chempay-database' ? parsed.state : parsed;
-      if (!isValidAppState(imported)) throw new Error('Файл не содержит корректную базу приложения.');
-      if (!confirm('Импортировать базу из файла?\n\nТекущие данные на компьютере будут заменены. Рекомендуется сначала сделать экспорт текущей базы.')) return;
-      appState = JSON.parse(JSON.stringify(imported));
-      if (!storeLocalState(appState)) return;
-      cloudReady = false; syncBlocked = true;
-      setSyncStatus('Импортировано локально — сохраните в облако');
-      renderAll();
-      alert('База импортирована на этот компьютер. Чтобы передать её на телефон, нажмите «Сохранить данные в облако».');
-    } catch (error) {
-      alert('Не удалось импортировать файл: ' + (error.message || error));
-    } finally { event.target.value=''; }
-  };
-  reader.onerror = () => { alert('Не удалось прочитать выбранный файл.'); event.target.value=''; };
-  reader.readAsText(file);
+  setSyncStatus('Сохранение…');
+  db.collection('users')
+    .doc(currentUser.uid)
+    .collection('appData')
+    .doc('main')
+    .set({
+      state: appState,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    })
+    .then(() => setSyncStatus('Синхронизировано'))
+    .catch(error => {
+      console.error('Ошибка сохранения Firebase:', error);
+      setSyncStatus('Ошибка облака', true);
+      alert('Не удалось сохранить данные в облако. Проверь подключение и правила Firestore.');
+    });
 }
 
 function loginWithGoogle() {
@@ -884,49 +733,92 @@ function logoutFromGoogle() {
 
 auth.onAuthStateChanged(user => {
   const btn = document.getElementById('googleLoginBtn');
-  currentUser = user || null;
-  phoneCloudLoadedUid = null;
-  cloudReady = false;
-  syncBlocked = false;
-  syncInitializedUid = null;
-  if (cloudUnsubscribe) { cloudUnsubscribe(); cloudUnsubscribe = null; }
+
   if (!user) {
+    currentUser = null;
+    cloudReady = false;
+
+    if (cloudUnsubscribe) {
+      cloudUnsubscribe();
+      cloudUnsubscribe = null;
+    }
+
     btn.textContent = 'Войти через Google';
     btn.onclick = loginWithGoogle;
-    setSyncStatus('Локальная копия');
+    setSyncStatus('Локальное хранение');
     return;
   }
+
+  currentUser = user;
+  cloudReady = false;
   btn.textContent = 'Выйти (' + (user.email || 'Google') + ')';
   btn.onclick = logoutFromGoogle;
-  setSyncStatus('Google подключён');
-  const docRef = db.collection('users').doc(user.uid).collection('appData').doc('main');
-  // Только наблюдаем за наличием облачной копии. Не применяем её автоматически
-  // на компьютере и не записываем локальные изменения без явной команды.
+  setSyncStatus('Загрузка облака…');
+
+  if (cloudUnsubscribe) cloudUnsubscribe();
+
+  const docRef = db.collection('users')
+    .doc(user.uid)
+    .collection('appData')
+    .doc('main');
+
   cloudUnsubscribe = docRef.onSnapshot(snapshot => {
-    if (snapshot.exists && isValidAppState(snapshot.data()?.state)) {
-      cloudReady = true;
-      if (!isComputerMode() && !statesAreEqual(appState, snapshot.data().state)) {
-        appState = JSON.parse(JSON.stringify(snapshot.data().state));
-        if (storeLocalState(appState)) {
-          renderAll();
-          setSyncStatus('Облачная копия обновлена · просмотр');
+    if (snapshot.exists) {
+      const remoteState = snapshot.data() && snapshot.data().state;
+
+      if (isValidAppState(remoteState)) {
+        // Существующие данные в облаке имеют приоритет и загружаются на устройство.
+        applyingCloudData = true;
+        appState = remoteState;
+
+        try {
+          localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+        } catch (error) {
+          console.error('Ошибка локального сохранения облачных данных:', error);
         }
+
+        applyingCloudData = false;
+        cloudReady = true;
+        setSyncStatus('Синхронизировано');
+        renderAll();
       } else {
-        setSyncStatus(isComputerMode() ? 'Облачная копия доступна' : 'Режим просмотра');
+        // Документ существует, но данных в нём нет или формат неверный:
+        // не заменяем локальные данные пустым состоянием.
+        console.warn('В Firestore найден документ без корректного состояния. Загружаем локальные данные.');
+        docRef.set({
+          state: appState,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }).then(() => {
+          cloudReady = true;
+          setSyncStatus('Локальные данные загружены в облако');
+          renderAll();
+        }).catch(error => {
+          console.error('Ошибка переноса локальных данных в Firebase:', error);
+          setSyncStatus('Ошибка облака', true);
+        });
       }
-    } else if (!snapshot.exists) {
-      cloudReady = false;
-      setSyncStatus('Облачная копия ещё не создана');
     } else {
-      cloudReady = false;
-      setSyncStatus('Ошибка формата облака', true);
+      // Первое подключение: если облачного документа нет, переносим туда
+      // восстановленное локальное состояние, а не DEFAULT_STATE.
+      docRef.set({
+        state: appState,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }).then(() => {
+        cloudReady = true;
+        setSyncStatus('Данные загружены в облако');
+        renderAll();
+      }).catch(error => {
+        console.error('Ошибка создания базы:', error);
+        setSyncStatus('Ошибка облака', true);
+      });
     }
   }, error => {
-    cloudReady = false;
     console.error('Ошибка Firestore:', error);
-    setSyncStatus('Нет связи с облаком', true);
+    cloudReady = false;
+    setSyncStatus('Ошибка облака', true);
   });
 });
+
 
 // Карты одного банка хранятся отдельно, но используют общий справочник банка.
 const CARD_KEY_SEPARATOR = '::';
@@ -1358,10 +1250,7 @@ function expandMccSeedCodes(rawCodes) {
 }
 
 function seedOfficialCategoryDirectory() {
-  // Если версия уже отмечена как актуальная, всё равно восстанавливаем
-  // отсутствующие официальные категории. Существующие записи при этом
-  // не изменяем: сохраняем пользовательские MCC, источники и описания.
-  const alreadySeeded = Number(appState.categoryDirectorySeedVersion || 0) >= OFFICIAL_DIRECTORY_SEED_VERSION;
+  if (Number(appState.categoryDirectorySeedVersion || 0) >= OFFICIAL_DIRECTORY_SEED_VERSION) return false;
   ensureCategoryDirectory();
   let changed = false;
   Object.entries(OFFICIAL_DIRECTORY_SEED).forEach(([bankName, bankSeed]) => {
@@ -1377,21 +1266,10 @@ function seedOfficialCategoryDirectory() {
       const codes = rawCodes ? expandMccSeedCodes(rawCodes) : [];
       let item = appState.categoryDirectory[bankName].find(entry => normalizeCatName(entry.name) === normalizeCatName(name));
       if (!item) {
-        item = {
-          id: Date.now() + Math.floor(Math.random() * 100000),
-          name,
-          mcc: codes.slice(),
-          ...(description ? { description } : {}),
-          source: itemSource || bankSeed.source,
-          ...((itemUrl || bankSeed.url) ? { sourceUrl: itemUrl || bankSeed.url } : {})
-        };
+        item = { id: Date.now() + Math.floor(Math.random() * 100000), name, mcc: [] };
         appState.categoryDirectory[bankName].push(item);
         changed = true;
-        return;
       }
-      // Для уже заполненной версии выполняем только дозаполнение пропусков.
-      // Ничего в существующей категории не перезаписываем.
-      if (alreadySeeded) return;
       if (!Array.isArray(item.mcc)) item.mcc = [];
       if (replaceMcc) {
         if (JSON.stringify(item.mcc) !== JSON.stringify(codes)) { item.mcc = codes; changed = true; }
@@ -1413,11 +1291,8 @@ function seedOfficialCategoryDirectory() {
       }
     });
   });
-  if (Number(appState.categoryDirectorySeedVersion || 0) !== OFFICIAL_DIRECTORY_SEED_VERSION) {
-    appState.categoryDirectorySeedVersion = OFFICIAL_DIRECTORY_SEED_VERSION;
-    changed = true;
-  }
-  return changed;
+  appState.categoryDirectorySeedVersion = OFFICIAL_DIRECTORY_SEED_VERSION;
+  return true;
 }
 
 function compareRussian(a, b) {
@@ -1499,7 +1374,6 @@ function renderDirectory() {
 }
 
 function addDirectoryCategory() {
-  if (!requireComputerEdit()) return;
   const bank = document.getElementById('directoryBankSelect').value;
   const name = document.getElementById('directoryNewName').value.trim();
   const raw = document.getElementById('directoryNewMcc').value.trim();
@@ -1513,7 +1387,6 @@ function addDirectoryCategory() {
 }
 
 function editDirectoryCategory(bank, id) {
-  if (!requireComputerEdit()) return;
   const item = (appState.categoryDirectory[bank] || []).find(x => Number(x.id) === Number(id));
   if (!item) return;
   const name = prompt('Название категории:', item.name);
@@ -1529,7 +1402,6 @@ function editDirectoryCategory(bank, id) {
 }
 
 function deleteDirectoryCategory(bank, id) {
-  if (!requireComputerEdit()) return;
   const item = (appState.categoryDirectory[bank] || []).find(x => Number(x.id) === Number(id));
   if (!item || !confirm(`Удалить «${item.name}» из справочника банка ${bank}?`)) return;
   appState.categoryDirectory[bank] = appState.categoryDirectory[bank].filter(x => Number(x.id) !== Number(id));
@@ -1629,7 +1501,6 @@ function initBatchRows() {
 }
 
 function saveBatch() {
-  if (!requireComputerEdit()) return;
   const customBankInput = document.getElementById('customBankInput');
   const customBank = customBankInput?.value.trim() || '';
   const selectedBank = customBank || document.getElementById('bankSelect').value;
@@ -1837,7 +1708,6 @@ function computeOptimalPlan() {
 }
 
 function applyRecommendedPlan() {
-  if (!requireComputerEdit()) return;
   const plan = computeOptimalPlan();
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const chosenSet = plan[bankName] || new Set();
@@ -1851,7 +1721,6 @@ function applyRecommendedPlan() {
 }
 
 function togglePlanLock(bankName) {
-  if (!requireComputerEdit()) return;
   const bankData = appState.banks[bankName];
   if (!bankData) return;
   if (Array.isArray(bankData.fixedCategoryIds)) {
@@ -2294,7 +2163,6 @@ function renderBanks() {
 }
 
 function toggleCatActive(bankName, catId) {
-  if (!requireComputerEdit()) return;
   const bankData = appState.banks[bankName];
   const cat = bankData?.categories.find(c => c.id === catId);
   if (cat && !cat.fromBank) {
@@ -2313,7 +2181,6 @@ function toggleCatActive(bankName, catId) {
 }
 
 function updateSlots(bankName, val) {
-  if (!requireComputerEdit()) return;
   if (appState.banks[bankName]) {
     appState.banks[bankName].slots = Math.max(1, parseInt(val) || 1);
     saveState();
@@ -2322,7 +2189,6 @@ function updateSlots(bankName, val) {
 }
 
 function deleteCat(bankName, catId) {
-  if (!requireComputerEdit()) return;
   if (!appState.banks[bankName]) return;
   appState.banks[bankName].categories = appState.banks[bankName].categories.filter(c => c.id !== catId);
   if (Array.isArray(appState.banks[bankName].fixedCategoryIds)) {
@@ -2333,7 +2199,6 @@ function deleteCat(bankName, catId) {
 }
 
 function deleteBank(bankName) {
-  if (!requireComputerEdit()) return;
   if (confirm(`Удалить карту «${getBankCardLabel(bankName)}» и все её категории?`)) {
     delete appState.banks[bankName];
     saveState();
@@ -2342,7 +2207,6 @@ function deleteBank(bankName) {
 }
 
 function clearAllData() {
-  if (!requireComputerEdit()) return;
   if (confirm('Удалить все банки и категории?')) {
     appState.banks = {};
     appState.categoryDirectory = {};
@@ -2352,7 +2216,6 @@ function clearAllData() {
 }
 
 function openEditModal(bankName, catId) {
-  if (!requireComputerEdit()) return;
   document.getElementById('editBankName').value = bankName;
   document.getElementById('editCategorySuggestions').innerHTML = getDirectoryNames(getBaseBankName(bankName)).slice().sort(compareRussian).map(name => `<option value="${escapeHtml(name)}"></option>`).join('');
   document.getElementById('editCatId').value = catId || '';
@@ -2389,7 +2252,6 @@ function closeEditModal() {
 }
 
 function saveEditedCategory() {
-  if (!requireComputerEdit()) return;
   const bankName = document.getElementById('editBankName').value;
   const catId = document.getElementById('editCatId').value;
   const name = document.getElementById('editCatName').value.trim();
@@ -2521,8 +2383,6 @@ function updateHeaderCurrentDate() {
 }
 updateHeaderCurrentDate();
 setInterval(updateHeaderCurrentDate, 60 * 1000);
-updateDeviceModeUI();
-window.addEventListener('resize', updateDeviceModeUI);
 
 function switchTab(tab) {
   ['pay', 'plan', 'banks', 'directory', 'compare', 'archive'].forEach(t => {

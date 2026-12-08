@@ -257,6 +257,23 @@
     .nav-btn.active { color: var(--primary); }
     .nav-icon { font-size: 18px; }
     .hidden { display: none !important; }
+    .data-management-toolbar { display:block; margin:12px auto 16px; }
+    .data-management-toolbar .toolbar-title { font-size:12px; color:var(--muted); margin-bottom:8px; }
+    .data-management-toolbar .toolbar-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .data-management-toolbar .btn { flex:1 1 180px; }
+    body.phone-readonly .data-management-toolbar { display:none !important; }
+    body.phone-readonly #tab-banks > .card:first-of-type { display:none !important; }
+    body.phone-readonly #tab-banks > .flex-between button { display:none !important; }
+    body.phone-readonly #banksList input,
+    body.phone-readonly #banksList button.icon-btn,
+    body.phone-readonly #banksList button.btn,
+    body.phone-readonly #banksList .pill-status[onclick] { display:none !important; }
+    body.phone-readonly #tab-directory .directory-edit-controls,
+    body.phone-readonly #directoryList button:not([onclick^="toggleDirectoryMcc"]) { display:none !important; }
+    body.phone-readonly #tab-plan button.btn { display:none !important; }
+    body.phone-readonly #editModal { display:none !important; }
+    body.phone-readonly .phone-readonly-note { display:block !important; }
+    .phone-readonly-note { display:none; margin:8px 0 12px; padding:9px 11px; border-radius:10px; background:var(--surface); color:var(--muted); font-size:12px; }
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.5);
       display: flex; align-items: center; justify-content: center;
@@ -297,6 +314,18 @@
 </header>
 
 <main class="container">
+  <div id="dataManagementToolbar" class="card data-management-toolbar">
+    <div class="toolbar-title">Управление данными доступно в компьютерной версии</div>
+    <div class="toolbar-actions">
+      <button type="button" class="btn btn-primary" onclick="saveCloudManually()">☁️ Сохранить в облако</button>
+      <button type="button" class="btn btn-outline" onclick="loadCloudManually()">☁️ Загрузить из облака</button>
+      <button type="button" class="btn btn-outline" onclick="exportDataFile()">⬇️ Сохранить в файл</button>
+      <button type="button" class="btn btn-outline" onclick="document.getElementById('importDataFile').click()">⬆️ Загрузить из файла</button>
+      <input type="file" id="importDataFile" accept=".json,application/json" style="display:none" onchange="importDataFile(event)">
+    </div>
+    <div id="localChangesNotice" style="font-size:11px;color:var(--muted);margin-top:8px;">Изменения пока хранятся только на этом компьютере.</div>
+  </div>
+  <div class="phone-readonly-note">Телефон работает в режиме просмотра. Изменять данные и управлять облаком можно с компьютера.</div>
 
   <!-- ВКЛАДКА 1: ЧЕМ ПЛАТИТЬ -->
   <section id="tab-pay">
@@ -385,7 +414,7 @@
       <div style="font-size:15px;font-weight:800;margin-bottom:10px;">📚 Справочник категорий и MCC</div>
       <label class="label" for="directoryBankSelect">Банк</label>
       <select id="directoryBankSelect" onchange="renderDirectory()"></select>
-      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+      <div class="directory-edit-controls" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
         <div style="font-weight:700;font-size:14px;margin-bottom:8px;">Добавить категорию</div>
         <label class="label" for="directoryNewName">Название категории</label>
         <input type="text" id="directoryNewName" placeholder="Например: Супермаркеты">
@@ -401,7 +430,7 @@
       </div>
       <div id="directoryList"></div>
     </div>
-    <p style="font-size:11px;color:var(--muted);padding:0 4px;">Справочник отдельный для каждого банка. Изменения сохраняются вместе с остальными данными и синхронизируются через Firebase.</p>
+    <p style="font-size:11px;color:var(--muted);padding:0 4px;">Справочник отдельный для каждого банка. Изменения сохраняются вместе с остальными данными. На телефон они передаются после ручного сохранения в облако с компьютера.</p>
   </section>
 
   <!-- ВКЛАДКА 5: СРАВНЕНИЕ КАРТ -->
@@ -600,6 +629,13 @@ let currentUser = null;
 let cloudReady = false;
 let applyingCloudData = false;
 let cloudUnsubscribe = null;
+// Телефон определяется по мобильному user-agent, а не по ширине окна:
+// уменьшение окна на компьютере не переводит его в режим просмотра.
+const IS_PHONE_DEVICE = navigator.userAgentData?.mobile === true || /Android|iPhone|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+let hasUnsavedChanges = false;
+let initialRenderComplete = false;
+if (IS_PHONE_DEVICE) document.body.classList.add('phone-readonly');
+else document.body.classList.remove('phone-readonly');
 
 // Сначала восстанавливаем данные этого устройства.
 // Если локального сохранения нет или оно повреждено, используем начальные данные.
@@ -688,23 +724,112 @@ function saveState() {
     setSyncStatus('Ошибка на устройстве', true);
   }
 
-  if (!currentUser || !cloudReady || applyingCloudData) return;
+  // На телефоне любые локальные служебные изменения остаются только на устройстве.
+  // В облако данные отправляются исключительно отдельной кнопкой на компьютере.
+  if (!IS_PHONE_DEVICE && initialRenderComplete && !applyingCloudData) {
+    hasUnsavedChanges = true;
+    const notice = document.getElementById('localChangesNotice');
+    if (notice) notice.textContent = 'Есть несохранённые изменения. Нажми «Сохранить в облако», чтобы отправить их на другие устройства.';
+  }
+}
 
-  setSyncStatus('Сохранение…');
-  db.collection('users')
-    .doc(currentUser.uid)
-    .collection('appData')
-    .doc('main')
-    .set({
-      state: appState,
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    })
-    .then(() => setSyncStatus('Синхронизировано'))
-    .catch(error => {
-      console.error('Ошибка сохранения Firebase:', error);
-      setSyncStatus('Ошибка облака', true);
-      alert('Не удалось сохранить данные в облако. Проверь подключение и правила Firestore.');
-    });
+function getMainCloudDocRef() {
+  if (!currentUser) return null;
+  return db.collection('users').doc(currentUser.uid).collection('appData').doc('main');
+}
+
+async function saveCloudManually() {
+  if (IS_PHONE_DEVICE) return alert('Сохранение в облако доступно только с компьютера.');
+  if (!currentUser) return alert('Сначала войди через Google.');
+  if (!confirm('Сохранить текущие данные этого компьютера в облако? Данные в облаке будут заменены текущими.')) return;
+  const docRef = getMainCloudDocRef();
+  if (!docRef) return;
+  setSyncStatus('Сохранение в облако…');
+  try {
+    await docRef.set({ state: appState, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    hasUnsavedChanges = false;
+    const notice = document.getElementById('localChangesNotice');
+    if (notice) notice.textContent = 'Все изменения сохранены в облако.';
+    setSyncStatus('Синхронизировано');
+  } catch (error) {
+    console.error('Ошибка ручного сохранения Firebase:', error);
+    setSyncStatus('Ошибка облака', true);
+    alert('Не удалось сохранить данные в облако: ' + (error.message || error));
+  }
+}
+
+async function loadCloudManually() {
+  if (IS_PHONE_DEVICE) return alert('Загрузка из облака доступна только с компьютера.');
+  if (!currentUser) return alert('Сначала войди через Google.');
+  if (!confirm('Загрузить данные из облака на этот компьютер? Несохранённые локальные изменения будут заменены.')) return;
+  const docRef = getMainCloudDocRef();
+  if (!docRef) return;
+  setSyncStatus('Загрузка из облака…');
+  try {
+    const snapshot = await docRef.get();
+    const remoteState = snapshot.exists && snapshot.data() ? snapshot.data().state : null;
+    if (!isValidAppState(remoteState)) {
+      setSyncStatus('В облаке нет корректной базы', true);
+      return alert('В облаке нет корректной базы данных. Локальные данные оставлены без изменений.');
+    }
+    applyingCloudData = true;
+    appState = remoteState;
+    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+    hasUnsavedChanges = false;
+    renderAll();
+    applyingCloudData = false;
+    hasUnsavedChanges = false;
+    const notice = document.getElementById('localChangesNotice');
+    if (notice) notice.textContent = 'Данные загружены из облака.';
+    setSyncStatus('Данные загружены из облака');
+  } catch (error) {
+    applyingCloudData = false;
+    console.error('Ошибка ручной загрузки Firebase:', error);
+    setSyncStatus('Ошибка облака', true);
+    alert('Не удалось загрузить данные из облака: ' + (error.message || error));
+  }
+}
+
+function exportDataFile() {
+  if (IS_PHONE_DEVICE) return alert('Экспорт доступен только с компьютера.');
+  const payload = { format: 'cashbackGuideStateV2', exportedAt: new Date().toISOString(), state: appState };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'cashback-data-' + new Date().toISOString().slice(0, 10) + '.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function importDataFile(event) {
+  if (IS_PHONE_DEVICE) return alert('Импорт доступен только с компьютера.');
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result || ''));
+      const importedState = parsed && parsed.state ? parsed.state : parsed;
+      if (!isValidAppState(importedState)) throw new Error('В файле нет корректной базы банков и категорий.');
+      if (!confirm('Заменить текущие данные на данные из выбранного файла? После проверки их можно будет отдельно сохранить в облако.')) return;
+      appState = importedState;
+      localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+      hasUnsavedChanges = true;
+      renderAll();
+      const notice = document.getElementById('localChangesNotice');
+      if (notice) notice.textContent = 'Данные импортированы. Для передачи на телефон нажми «Сохранить в облако».';
+      setSyncStatus('Файл загружен, не в облаке');
+    } catch (error) {
+      alert('Не удалось загрузить файл: ' + (error.message || error));
+    } finally {
+      event.target.value = '';
+    }
+  };
+  reader.onerror = () => alert('Не удалось прочитать выбранный файл.');
+  reader.readAsText(file);
 }
 
 function loginWithGoogle() {
@@ -763,55 +888,38 @@ auth.onAuthStateChanged(user => {
     .doc('main');
 
   cloudUnsubscribe = docRef.onSnapshot(snapshot => {
-    if (snapshot.exists) {
-      const remoteState = snapshot.data() && snapshot.data().state;
-
-      if (isValidAppState(remoteState)) {
-        // Существующие данные в облаке имеют приоритет и загружаются на устройство.
-        applyingCloudData = true;
-        appState = remoteState;
-
-        try {
-          localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
-        } catch (error) {
-          console.error('Ошибка локального сохранения облачных данных:', error);
-        }
-
-        applyingCloudData = false;
-        cloudReady = true;
-        setSyncStatus('Синхронизировано');
-        renderAll();
-      } else {
-        // Документ существует, но данных в нём нет или формат неверный:
-        // не заменяем локальные данные пустым состоянием.
-        console.warn('В Firestore найден документ без корректного состояния. Загружаем локальные данные.');
-        docRef.set({
-          state: appState,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }).then(() => {
-          cloudReady = true;
-          setSyncStatus('Локальные данные загружены в облако');
-          renderAll();
-        }).catch(error => {
-          console.error('Ошибка переноса локальных данных в Firebase:', error);
-          setSyncStatus('Ошибка облака', true);
-        });
-      }
-    } else {
-      // Первое подключение: если облачного документа нет, переносим туда
-      // восстановленное локальное состояние, а не DEFAULT_STATE.
-      docRef.set({
-        state: appState,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }).then(() => {
-        cloudReady = true;
-        setSyncStatus('Данные загружены в облако');
-        renderAll();
-      }).catch(error => {
-        console.error('Ошибка создания базы:', error);
-        setSyncStatus('Ошибка облака', true);
-      });
+    if (!snapshot.exists) {
+      cloudReady = true;
+      setSyncStatus('В облаке пока нет базы');
+      return; // Никогда не создаём и не перезаписываем облачную базу автоматически.
     }
+    const remoteState = snapshot.data() && snapshot.data().state;
+    if (!isValidAppState(remoteState)) {
+      cloudReady = false;
+      setSyncStatus('В облаке некорректная база', true);
+      return;
+    }
+    // Телефон всегда только читает облако. Компьютер применяет внешние изменения,
+    // только если у него нет локальных несохранённых правок.
+    if (!IS_PHONE_DEVICE && hasUnsavedChanges) {
+      cloudReady = true;
+      setSyncStatus('Есть локальные изменения');
+      return;
+    }
+    applyingCloudData = true;
+    appState = remoteState;
+    try {
+      localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+    } catch (error) {
+      console.error('Ошибка локального сохранения облачных данных:', error);
+    }
+    cloudReady = true;
+    hasUnsavedChanges = false;
+    setSyncStatus('Синхронизировано');
+    renderAll();
+    applyingCloudData = false;
+    const notice = document.getElementById('localChangesNotice');
+    if (notice) notice.textContent = 'Все изменения сохранены в облако.';
   }, error => {
     console.error('Ошибка Firestore:', error);
     cloudReady = false;
@@ -1708,6 +1816,7 @@ function computeOptimalPlan() {
 }
 
 function applyRecommendedPlan() {
+  if (IS_PHONE_DEVICE) return;
   const plan = computeOptimalPlan();
   for (const [bankName, bankData] of Object.entries(appState.banks)) {
     const chosenSet = plan[bankName] || new Set();
@@ -1721,6 +1830,7 @@ function applyRecommendedPlan() {
 }
 
 function togglePlanLock(bankName) {
+  if (IS_PHONE_DEVICE) return;
   const bankData = appState.banks[bankName];
   if (!bankData) return;
   if (Array.isArray(bankData.fixedCategoryIds)) {
@@ -2429,6 +2539,7 @@ if (initialTabLabel) document.getElementById('page-title-pay').textContent = ini
 sortBankPicker();
 document.getElementById('bankSelect').addEventListener('change', refreshCategorySuggestions);
 renderAll();
+initialRenderComplete = true;
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

@@ -1714,7 +1714,7 @@ function computeOptimalPlan() {
   const chosenIdsByBank = {};
   const remainingSlots = {};
   const manualCandidates = [];
-  const automaticOwners = new Set();
+  const assignedByBank = {};
   const breadthByBank = {};
   const priorityKeys = RECOMMENDATION_CATEGORY_GROUPS.map(group => group.name);
   const priorityRank = new Map(priorityKeys.map((key, index) => [key, index]));
@@ -1726,6 +1726,7 @@ function computeOptimalPlan() {
   const bankEntries = Object.entries(appState.banks).sort((a, b) => stableTextCompare(a[0], b[0]));
   for (const [cardKey, cardData] of bankEntries) {
     chosenIdsByBank[cardKey] = new Set();
+    assignedByBank[cardKey] = new Set();
     remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
     const baseBank = getBaseBankName(cardKey);
     if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
@@ -1740,14 +1741,13 @@ function computeOptimalPlan() {
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
-        automaticOwners.add(key);
+        // Категория от банка не занимает слот, но не дублируется на этой же карте.
+        assignedByBank[cardKey].add(key);
       } else if (fixedIds) {
         // Зафиксированный банк больше не пересчитывается алгоритмом.
         if (fixedIds.has(String(cat.id))) {
           chosenIdsByBank[cardKey].add(cat.id);
-          // Предложенные приложением категории в зафиксированной карте
-          // сохраняют приоритет и не дублируются рекомендациями других карт.
-          if (!cat.manualSelected) automaticOwners.add(key);
+          assignedByBank[cardKey].add(key);
         }
       } else {
         manualCandidates.push({ cardKey, baseBank, cat, key });
@@ -1757,15 +1757,14 @@ function computeOptimalPlan() {
   }
 
   // Ручной выбор пользователя имеет приоритет и занимает слот только своей карты.
-  // Он не блокирует рекомендацию этой же категории для другой карты с более высоким кэшбэком.
+  // Такая же категория может быть предложена и на других картах.
   for (const item of manualCandidates.filter(item => item.cat.manualSelected).sort((a, b) => stableTextCompare(a.cardKey, b.cardKey) || stableTextCompare(a.cat.name, b.cat.name))) {
     if (remainingSlots[item.cardKey] <= 0) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
+    assignedByBank[item.cardKey].add(item.key);
     remainingSlots[item.cardKey]--;
   }
 
-  // «От банка» остаётся глобальным приоритетом, а ручной выбор не блокирует другие карты.
-  const assignedCategories = new Set(automaticOwners);
   const compareCandidates = (a, b) => {
     const breadthA = breadthByBank[a.baseBank]?.size || 0;
     const breadthB = breadthByBank[b.baseBank]?.size || 0;
@@ -1777,24 +1776,29 @@ function computeOptimalPlan() {
       stableTextCompare(a.cat.id, b.cat.id);
   };
 
-  // Сначала закрываем приоритетные категории в заданном порядке.
-  // При дублях сохраняем банк с более широким набором для его уникальных категорий.
+  // Заполняем приоритетные категории отдельно для каждой карты.
+  // Совпадение категории у другого банка больше не блокирует рекомендацию.
   for (const priorityKey of priorityKeys) {
-    if (assignedCategories.has(priorityKey)) continue;
     const candidates = manualCandidates
-      .filter(item => item.key === priorityKey && !item.cat.manualSelected && remainingSlots[item.cardKey] > 0)
+      .filter(item => item.key === priorityKey && !item.cat.manualSelected &&
+        !assignedByBank[item.cardKey].has(item.key) && remainingSlots[item.cardKey] > 0)
       .sort(compareCandidates);
-    if (!candidates.length) continue;
-    const chosen = candidates[0];
-    chosenIdsByBank[chosen.cardKey].add(chosen.cat.id);
-    remainingSlots[chosen.cardKey]--;
-    assignedCategories.add(priorityKey);
+    const bestByCard = new Map();
+    for (const item of candidates) {
+      if (!bestByCard.has(item.cardKey)) bestByCard.set(item.cardKey, item);
+    }
+    for (const [cardKey, chosen] of bestByCard) {
+      if (remainingSlots[cardKey] <= 0) continue;
+      chosenIdsByBank[cardKey].add(chosen.cat.id);
+      assignedByBank[cardKey].add(priorityKey);
+      remainingSlots[cardKey]--;
+    }
   }
 
-  // Оставшиеся слоты заполняем по проценту. При равенстве применяем
-  // стабильные критерии, чтобы перестановка категорий в банке ничего не меняла.
+  // Оставшиеся свободные слоты каждой карты заполняем лучшими доступными
+  // категориями по проценту кэшбэка и заданному порядку приоритетов.
   const remainder = manualCandidates
-    .filter(item => !item.cat.manualSelected && !assignedCategories.has(item.key) && remainingSlots[item.cardKey] > 0)
+    .filter(item => !item.cat.manualSelected && !assignedByBank[item.cardKey].has(item.key) && remainingSlots[item.cardKey] > 0)
     .sort((a, b) => {
       if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
       const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;
@@ -1803,10 +1807,10 @@ function computeOptimalPlan() {
       return compareCandidates(a, b) || stableTextCompare(a.key, b.key);
     });
   for (const item of remainder) {
-    if (remainingSlots[item.cardKey] <= 0 || assignedCategories.has(item.key)) continue;
+    if (remainingSlots[item.cardKey] <= 0 || assignedByBank[item.cardKey].has(item.key)) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
+    assignedByBank[item.cardKey].add(item.key);
     remainingSlots[item.cardKey]--;
-    assignedCategories.add(item.key);
   }
 
   return chosenIdsByBank;

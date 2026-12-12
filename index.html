@@ -307,6 +307,9 @@
       <button id="googleLoginBtn" class="btn btn-outline btn-sm"
         style="width:auto;background:white;margin:0;"
         onclick="loginWithGoogle()">Войти через Google</button>
+      <button id="telegramLinkCodeBtn" type="button" class="btn btn-outline btn-sm"
+        style="display:none;width:auto;background:white;margin:0;"
+        onclick="requestTelegramLinkCode()">Получить код для Telegram</button>
     </div>
   </div>
 </header>
@@ -853,10 +856,52 @@ function logoutFromGoogle() {
   });
 }
 
+// Получение одноразового кода для привязки Telegram. Доступно только
+// на компьютере и только для разрешённого подтверждённого Google-аккаунта.
+async function requestTelegramLinkCode() {
+  if (IS_PHONE_DEVICE) return;
+
+  const button = document.getElementById('telegramLinkCodeBtn');
+  if (!currentUser) {
+    alert('Сначала войдите через разрешённый Google-аккаунт.');
+    return;
+  }
+
+  button.disabled = true;
+  const originalText = button.textContent;
+  button.textContent = 'Получаем код…';
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const response = await fetch('https://family-budget-bot-production-5f048254.up.railway.app/telegram/link-code', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + idToken }
+    });
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Не удалось получить код. Попробуйте ещё раз.');
+    }
+    if (!result.code) {
+      throw new Error('Сервер не вернул код привязки.');
+    }
+
+    alert('Код для Telegram: ' + result.code + '\n\nОн действует 5 минут. В Telegram отправьте боту команду:\n/link ' + result.code);
+  } catch (error) {
+    console.error('Ошибка получения кода Telegram:', error);
+    alert(error.message || 'Не удалось получить код для Telegram.');
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+}
+
 auth.onAuthStateChanged(user => {
   const btn = document.getElementById('googleLoginBtn');
+  const telegramCodeBtn = document.getElementById('telegramLinkCodeBtn');
 
   if (!user) {
+    if (telegramCodeBtn) telegramCodeBtn.style.display = 'none';
     currentUser = null;
     cloudReady = false;
 
@@ -873,6 +918,10 @@ auth.onAuthStateChanged(user => {
 
   currentUser = user;
   cloudReady = false;
+  if (telegramCodeBtn) {
+    const allowedAccount = (user.email || '').toLowerCase() === 'pkentavrhome@gmail.com' && user.emailVerified === true;
+    telegramCodeBtn.style.display = (!IS_PHONE_DEVICE && allowedAccount) ? 'block' : 'none';
+  }
   btn.textContent = 'Выйти (' + (user.email || 'Google') + ')';
   btn.onclick = logoutFromGoogle;
   setSyncStatus('Загрузка облака…');

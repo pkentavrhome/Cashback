@@ -229,11 +229,12 @@
       main.container.banks-wide #dataManagementToolbar,
       main.container.banks-wide #bankEntryForm { width:100%; max-width:none; margin:0; min-width:0; }
       main.container.banks-wide #banksHeader { margin:0 !important; }
-      main.container.banks-wide #tab-banks,
-      main.container.banks-wide #banksList { display:contents; }
+      main.container.banks-wide #tab-banks { display:block; grid-column:2 / 5; min-width:0; }
       main.container.banks-wide #tab-banks > h2 { display:none; }
       main.container.banks-wide #bankEntryForm { display:block; }
-      main.container.banks-wide #banksHeader { display:flex; }
+      main.container.banks-wide #banksHeader { display:none; }
+      main.container.banks-wide #banksList { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; align-items:start; }
+      main.container.banks-wide #banksList > .banks-list-header { grid-column:1 / -1; margin:0; }
       main.container.banks-wide #banksList > .card { min-width:0; margin:0; }
       main.container:not(.banks-wide) #bankEntryForm,
       main.container:not(.banks-wide) #banksHeader { display:none; }
@@ -2516,10 +2517,12 @@ function renderBanks() {
   container.innerHTML = '';
 
   const entries = Object.entries(appState.banks).sort((a, b) => compareRussian(getBankCardLabel(a[0]), getBankCardLabel(b[0])));
+  const banksHeaderHtml = `<div class="card banks-list-header"><div class="flex-between"><span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span><button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button></div></div>`;
   if (entries.length === 0) {
-    container.innerHTML = `<div class="card"><div class="flex-between" style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);"><span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span><button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button></div><div style="text-align:center;color:var(--muted);">Список банков пуст</div></div>`;
+    container.innerHTML = banksHeaderHtml + `<div class="card" style="grid-column:1 / -1;text-align:center;color:var(--muted);">Список банков пуст</div>`;
     return;
   }
+  container.innerHTML = banksHeaderHtml;
 
   entries.forEach(([bankName, bankData], bankIndex) => {
     const renderCategoryRow = cat => {
@@ -2574,7 +2577,6 @@ function renderBanks() {
 
     container.innerHTML += `
       <div class="card">
-        ${bankIndex === 0 ? `<div class="flex-between" style="margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);"><span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span><button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button></div>` : ''}
         <div class="flex-between" style="padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:6px;">
           <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
           <div style="display:flex;align-items:center;gap:6px;">

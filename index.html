@@ -212,7 +212,10 @@
     /* На компьютере таблица занимает 70% доступной ширины; на телефоне
        сохраняется адаптивное отображение с горизонтальной прокруткой при необходимости. */
     @media (min-width: 900px) {
-      main.container.compare-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
+      main.container.compare-wide,
+      main.container.banks-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
+      main.container.banks-wide #banksList { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; align-items:start; }
+      main.container.banks-wide #banksList > .card { min-width:0; margin-bottom:0; }
       #tab-compare .comparison-scroll { width:70%; max-width:100%; margin:0 auto; overflow-x:auto; }
       #tab-compare .comparison-table { width:100%; min-width:0; table-layout:fixed; font-size:clamp(9px, 0.68vw, 11px); }
       #tab-compare .comparison-table th,
@@ -222,6 +225,9 @@
       #tab-compare .comparison-table td:first-child { width:18%; min-width:0; max-width:none; }
       #tab-compare .comparison-table .excluded-note { font-size:clamp(8px, 0.55vw, 9px); }
       #tab-compare .comparison-hint { display:none; }
+    }
+    @media (min-width: 1400px) {
+      main.container.banks-wide #banksList { grid-template-columns:repeat(3, minmax(0, 1fr)); }
     }
     .directory-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
     .directory-row:last-child { border-bottom: 0; }
@@ -2818,7 +2824,10 @@ function switchTab(tab) {
   });
   toggleTabMenu(false);
   const main = document.querySelector('main.container');
-  if (main) main.classList.toggle('compare-wide', tab === 'compare');
+  if (main) {
+    main.classList.toggle('compare-wide', tab === 'compare');
+    main.classList.toggle('banks-wide', tab === 'banks');
+  }
   renderAll();
 }
 

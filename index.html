@@ -370,11 +370,11 @@
   <section id="tab-banks" class="hidden">
     <h2 class="tab-page-title" id="page-title-banks"></h2>
     <div class="card">
-      <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 15 категорий)</div>
+      <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 15 категорий; для ПСБ — до 30)</div>
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
         <div>
           <label class="label">Банк</label>
-          <select id="bankSelect">
+          <select id="bankSelect" onchange="renderBatchRowsLimit()">
             <option value="Альфа Банк">Альфа Банк</option>
             <option value="ОТП банк">ОТП банк</option>
             <option value="ВТБ банк">ВТБ банк</option>
@@ -386,7 +386,7 @@
             <option value="Ozon банк">Ozon банк</option>
             <option value="ПСБ">ПСБ</option>
           </select>
-          <input type="text" id="customBankInput" placeholder="Или введите название нового банка" maxlength="60" style="margin-top:7px;">
+          <input type="text" id="customBankInput" placeholder="Или введите название нового банка" maxlength="60" style="margin-top:7px;" oninput="renderBatchRowsLimit()">
           <label class="label" for="cardNameInput" style="margin-top:8px;">Название карты</label>
           <input type="text" id="cardNameInput" placeholder="Например: Основная, Детская, Кредитная" value="Основная" maxlength="40">
         </div>
@@ -1682,17 +1682,24 @@ function toggleEditBankDates() {
 
 let batchRowCount = 0;
 const MAX_BATCH_CATEGORIES = 15;
+function currentBatchCategoryLimit() {
+  const custom = document.getElementById('customBankInput')?.value.trim();
+  const selected = custom || document.getElementById('bankSelect')?.value || '';
+  return getBaseBankName(selected) === 'ПСБ' ? 30 : MAX_BATCH_CATEGORIES;
+}
 
 function renderBatchRowsLimit() {
   const counter = document.getElementById('batchRowsLimit');
   const button = document.getElementById('addBatchCategoryBtn');
-  if (counter) counter.textContent = `Добавлено полей: ${batchRowCount} из ${MAX_BATCH_CATEGORIES}`;
-  if (button) button.disabled = batchRowCount >= MAX_BATCH_CATEGORIES;
+  const limit = currentBatchCategoryLimit();
+  if (counter) counter.textContent = `Добавлено полей: ${batchRowCount} из ${limit}`;
+  if (button) button.disabled = batchRowCount >= limit;
 }
 
 function addBatchRow() {
-  if (batchRowCount >= MAX_BATCH_CATEGORIES) {
-    alert(`Можно добавить не более ${MAX_BATCH_CATEGORIES} категорий за один раз.`);
+  const limit = currentBatchCategoryLimit();
+  if (batchRowCount >= limit) {
+    alert(`Можно добавить не более ${limit} категорий за один раз.`);
     return;
   }
   const i = batchRowCount++;
@@ -1838,6 +1845,7 @@ function computeOptimalPlan() {
   const chosenIdsByBank = {};
   const remainingSlots = {};
   const manualCandidates = [];
+  const psbCandidatesByBank = {};
   const assignedByBank = {};
   const breadthByBank = {};
   const priorityKeys = RECOMMENDATION_CATEGORY_GROUPS.map(group => group.name);
@@ -1853,6 +1861,7 @@ function computeOptimalPlan() {
     assignedByBank[cardKey] = new Set();
     remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
     const baseBank = getBaseBankName(cardKey);
+    if (baseBank === 'ПСБ') psbCandidatesByBank[cardKey] = { 5: [], 3: [], 2: [] };
     if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
     const categories = [...(cardData.categories || [])].sort((a, b) =>
       stableTextCompare(recommendationCategoryKey(a.name), recommendationCategoryKey(b.name)) ||
@@ -1861,7 +1870,7 @@ function computeOptimalPlan() {
     );
     const fixedIds = Array.isArray(cardData.fixedCategoryIds) ? new Set(cardData.fixedCategoryIds.map(String)) : null;
     categories.forEach(cat => {
-      if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) return;
+      if (cat.excludeFromRecommendations || !isCategoryInDateRange(cat) || (baseBank === 'ПСБ' && cat.psbAuto)) return;
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
@@ -1873,11 +1882,28 @@ function computeOptimalPlan() {
           chosenIdsByBank[cardKey].add(cat.id);
           assignedByBank[cardKey].add(key);
         }
+      } else if (baseBank === 'ПСБ') {
+        const pct = Number(cat.percent);
+        if ([5, 3, 2].includes(pct)) psbCandidatesByBank[cardKey][pct].push({ cardKey, baseBank, cat, key });
       } else {
         manualCandidates.push({ cardKey, baseBank, cat, key });
         if (priorityRank.has(key)) breadthByBank[baseBank].add(key);
       }
     });
+  }
+
+  // Для незакреплённого ПСБ рекомендуем по одной категории каждой ставки.
+  // Ручной выбор во вкладке «Ваши банки» имеет приоритет внутри своей группы.
+  for (const [cardKey, groups] of Object.entries(psbCandidatesByBank)) {
+    for (const pct of [5, 3, 2]) {
+      const candidates = groups[pct].sort((a, b) => {
+        const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;
+        const rankB = priorityRank.has(b.key) ? priorityRank.get(b.key) : Number.MAX_SAFE_INTEGER;
+        return rankA - rankB || stableTextCompare(a.cat.name, b.cat.name);
+      });
+      const selected = candidates.find(item => item.cat.manualSelected) || candidates[0];
+      if (selected) chosenIdsByBank[cardKey].add(selected.cat.id);
+    }
   }
 
   // Ручной выбор пользователя имеет приоритет и занимает слот только своей карты.
@@ -2010,6 +2036,7 @@ function renderPlan() {
     });
 
     const manualSelectedCount = chosenCats.filter(c => !c.fromBank).length;
+    const isPSB = getBaseBankName(bankName) === 'ПСБ';
 
     let itemsHtml = '';
     const groupsArr = Object.values(grouped).sort((a, b) => b.totalPercent - a.totalPercent);
@@ -2035,7 +2062,7 @@ function renderPlan() {
           <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
           <button type="button" class="btn ${isFixed ? 'btn-outline' : 'btn-success'} btn-sm" onclick="togglePlanLock('${bankName.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">${isFixed ? '✓ Зафиксировано · Снять' : '🔒 Зафиксировать категории'}</button>
         </div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Слотов: <b>${manualSelectedCount} из ${bankData.slots}</b>${isFixed ? ' · Выбор сохранён' : ''}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Слотов: <b>${manualSelectedCount} из ${isPSB ? 3 : bankData.slots}</b>${isFixed ? ' · Выбор сохранён' : ''}${isPSB ? ' · По одной категории из групп 5%, 3% и 2%' : ''}</div>
         ${itemsHtml}
       </div>
     `;
@@ -2358,15 +2385,14 @@ function renderBanks() {
   }
 
   entries.forEach(([bankName, bankData]) => {
-    let rowsHtml = '';
-    bankData.categories.forEach(cat => {
+    const renderCategoryRow = cat => {
       const statusBadge = cat.excludeFromRecommendations
         ? `<span class="pill-status pill-off">Не учитывать в рекомендациях</span>`
         : (cat.fromBank
           ? `<span class="pill-status pill-bank">🎁 От банка</span>`
           : `<span class="pill-status ${cat.manualSelected ? 'pill-on' : 'pill-off'}" onclick="toggleCatActive('${bankName}', ${cat.id})">${cat.manualSelected ? '✅ Выбрана вручную' : '⚪ Не выбрана вручную'}</span>`);
 
-      rowsHtml += `
+      return `
         <div class="cat-line">
           <div style="flex:1;">
             <div style="font-weight:700;font-size:14px;">${cat.name} — <span style="color:var(--primary);">${cat.percent}%</span></div>
@@ -2382,7 +2408,23 @@ function renderBanks() {
           </div>
         </div>
       `;
-    });
+    };
+
+    let rowsHtml = '';
+    if (getBaseBankName(bankName) === 'ПСБ') {
+      [5, 3, 2].forEach(percent => {
+        const groupCats = (bankData.categories || []).filter(cat => Number(cat.percent) === percent);
+        rowsHtml += `<div style="font-size:13px;font-weight:800;color:var(--primary);padding:10px 0 3px;border-bottom:1px solid var(--border);">Кэшбэк ${percent}%</div>`;
+        rowsHtml += groupCats.length ? groupCats.map(renderCategoryRow).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 0;">Категорий пока нет</div>';
+      });
+      const otherCats = (bankData.categories || []).filter(cat => ![5, 3, 2].includes(Number(cat.percent)));
+      if (otherCats.length) {
+        rowsHtml += `<div style="font-size:13px;font-weight:800;color:var(--muted);padding:10px 0 3px;border-bottom:1px solid var(--border);">Без кэшбэка / другие</div>`;
+        rowsHtml += otherCats.map(renderCategoryRow).join('');
+      }
+    } else {
+      rowsHtml = (bankData.categories || []).map(renderCategoryRow).join('');
+    }
 
     container.innerHTML += `
       <div class="card">

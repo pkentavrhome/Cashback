@@ -1841,9 +1841,20 @@ function recommendationCategoryKey(name) {
   return normalized;
 }
 
+function isAlphaBank(cardKey) {
+  return getBaseBankName(cardKey) === 'Альфа Банк';
+}
+function isAlphaExtraCategory(cat) {
+  return Number(cat?.percent) === 4;
+}
+function alphaCategoryGroup(cat) {
+  return isAlphaExtraCategory(cat) ? 'extra' : 'main';
+}
+
 function computeOptimalPlan() {
   const chosenIdsByBank = {};
   const remainingSlots = {};
+  const remainingAlphaExtraSlots = {};
   const manualCandidates = [];
   const psbCandidatesByBank = {};
   const assignedByBank = {};
@@ -1853,10 +1864,15 @@ function computeOptimalPlan() {
   const stableTextCompare = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'ru', { sensitivity: 'base' });
   const percentValue = item => {
     const ownPercent = Number(item.cat.percent) || 0;
-    const bankBonus = (appState.banks[item.cardKey]?.categories || [])
-      .filter(cat => cat.fromBank && !cat.excludeFromRecommendations && isCategoryInDateRange(cat) && recommendationCategoryKey(cat.name) === item.key)
+    const sameCategory = (appState.banks[item.cardKey]?.categories || [])
+      .filter(cat => !cat.excludeFromRecommendations && isCategoryInDateRange(cat) && recommendationCategoryKey(cat.name) === item.key);
+    const bankBonus = sameCategory.filter(cat => cat.fromBank)
       .reduce((sum, cat) => sum + (Number(cat.percent) || 0), 0);
-    return ownPercent + bankBonus;
+    const alphaOtherGroup = isAlphaBank(item.cardKey)
+      ? sameCategory.filter(cat => !cat.fromBank && cat.id !== item.cat.id && alphaCategoryGroup(cat) !== alphaCategoryGroup(item.cat))
+          .reduce((sum, cat) => sum + (Number(cat.percent) || 0), 0)
+      : 0;
+    return ownPercent + bankBonus + alphaOtherGroup;
   };
 
   // Сортируем исходные записи заранее: результат не зависит от порядка
@@ -1865,7 +1881,8 @@ function computeOptimalPlan() {
   for (const [cardKey, cardData] of bankEntries) {
     chosenIdsByBank[cardKey] = new Set();
     assignedByBank[cardKey] = new Set();
-    remainingSlots[cardKey] = Math.max(0, Number(cardData.slots) || 0);
+    remainingSlots[cardKey] = isAlphaBank(cardKey) ? 3 : Math.max(0, Number(cardData.slots) || 0);
+    remainingAlphaExtraSlots[cardKey] = isAlphaBank(cardKey) ? 1 : 0;
     const baseBank = getBaseBankName(cardKey);
     if (baseBank === 'ПСБ') psbCandidatesByBank[cardKey] = { 5: [], 3: [], 2: [] };
     if (!breadthByBank[baseBank]) breadthByBank[baseBank] = new Set();
@@ -1894,7 +1911,7 @@ function computeOptimalPlan() {
           assignedByBank[cardKey].add(key);
         }
       } else {
-        manualCandidates.push({ cardKey, baseBank, cat, key });
+        manualCandidates.push({ cardKey, baseBank, cat, key, alphaGroup: isAlphaBank(cardKey) ? alphaCategoryGroup(cat) : 'main' });
         if (priorityRank.has(key)) breadthByBank[baseBank].add(key);
       }
     });
@@ -1931,11 +1948,14 @@ function computeOptimalPlan() {
 
   // Ручной выбор пользователя имеет приоритет и занимает слот только своей карты.
   // Такая же категория может быть предложена и на других картах.
+  const assignmentKey = item => isAlphaBank(item.cardKey) ? `${item.key}::${item.alphaGroup}` : item.key;
   for (const item of manualCandidates.filter(item => item.cat.manualSelected).sort((a, b) => stableTextCompare(a.cardKey, b.cardKey) || stableTextCompare(a.cat.name, b.cat.name))) {
-    if (remainingSlots[item.cardKey] <= 0) continue;
+    const capacity = item.alphaGroup === 'extra' ? remainingAlphaExtraSlots[item.cardKey] : remainingSlots[item.cardKey];
+    if (capacity <= 0) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
-    assignedByBank[item.cardKey].add(item.key);
-    remainingSlots[item.cardKey]--;
+    assignedByBank[item.cardKey].add(assignmentKey(item));
+    if (item.alphaGroup === 'extra') remainingAlphaExtraSlots[item.cardKey]--;
+    else remainingSlots[item.cardKey]--;
   }
 
   const compareCandidates = (a, b) => {
@@ -1943,6 +1963,7 @@ function computeOptimalPlan() {
     const breadthB = breadthByBank[b.baseBank]?.size || 0;
     if (breadthA !== breadthB) return breadthA - breadthB;
     if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
+    if (isAlphaBank(a.cardKey) && a.alphaGroup !== b.alphaGroup) return a.alphaGroup === 'main' ? -1 : 1;
     return stableTextCompare(a.baseBank, b.baseBank) ||
       stableTextCompare(a.cardKey, b.cardKey) ||
       stableTextCompare(a.cat.name, b.cat.name) ||
@@ -1954,6 +1975,7 @@ function computeOptimalPlan() {
   // там, где процент выше. При равных процентах учитывается порядок
   // приоритетов категорий и стабильная сортировка банков.
   const globallyAssignedKeys = new Set();
+  const globalAssignmentOwner = new Map();
   // Банковская категория сама по себе резервирует направление только тогда,
   // когда на этой же карте нет ручной категории, способной увеличить итоговый процент.
   for (const [cardKey, cardData] of Object.entries(appState.banks)) {
@@ -1966,14 +1988,21 @@ function computeOptimalPlan() {
         recommendationCategoryKey(other.name) === key &&
         (getBaseBankName(cardKey) === 'ПСБ' ? [5, 3, 2].includes(Number(other.percent)) : true)
       );
-      if (!hasStackableManual) globallyAssignedKeys.add(key);
+      if (!hasStackableManual) {
+        globallyAssignedKeys.add(key);
+        if (!globalAssignmentOwner.has(key)) globalAssignmentOwner.set(key, cardKey);
+      }
     }
   }
   // Уже выбранные категории ПСБ тоже участвуют в распределении между банками.
   for (const [cardKey, ids] of Object.entries(chosenIdsByBank)) {
     if (getBaseBankName(cardKey) !== 'ПСБ') continue;
     for (const cat of (appState.banks[cardKey]?.categories || [])) {
-      if (ids.has(cat.id) && !cat.fromBank) globallyAssignedKeys.add(recommendationCategoryKey(cat.name));
+      if (ids.has(cat.id) && !cat.fromBank) {
+        const key = recommendationCategoryKey(cat.name);
+        globallyAssignedKeys.add(key);
+        if (!globalAssignmentOwner.has(key)) globalAssignmentOwner.set(key, cardKey);
+      }
     }
   }
 
@@ -1991,33 +2020,48 @@ function computeOptimalPlan() {
     .filter(item => !item.cat.manualSelected)
     .sort(compareByValue);
 
+  for (const [cardKey, keys] of Object.entries(assignedByBank)) {
+    for (const key of keys) globalAssignmentOwner.set(key.split('::')[0], cardKey);
+  }
   for (const item of automaticCandidates) {
-    if (remainingSlots[item.cardKey] <= 0) continue;
-    if (assignedByBank[item.cardKey].has(item.key)) continue;
-    if (globallyAssignedKeys.has(item.key)) continue;
+    const isExtra = isAlphaBank(item.cardKey) && item.alphaGroup === 'extra';
+    const capacity = isExtra ? remainingAlphaExtraSlots[item.cardKey] : remainingSlots[item.cardKey];
+    if (capacity <= 0) continue;
+    const localKey = assignmentKey(item);
+    if (assignedByBank[item.cardKey].has(localKey)) continue;
+    const owner = globalAssignmentOwner.get(item.key);
+    if (owner && owner !== item.cardKey) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
-    assignedByBank[item.cardKey].add(item.key);
+    assignedByBank[item.cardKey].add(localKey);
     globallyAssignedKeys.add(item.key);
-    remainingSlots[item.cardKey]--;
+    globalAssignmentOwner.set(item.key, item.cardKey);
+    if (isExtra) remainingAlphaExtraSlots[item.cardKey]--;
+    else remainingSlots[item.cardKey]--;
   }
 
   // Если у конкретной карты после распределения уникальных категорий
   // остались свободные слоты и больше нет других доступных категорий,
   // разрешаем повторить категорию, уже назначенную другому банку.
   for (const item of automaticCandidates) {
-    if (remainingSlots[item.cardKey] <= 0) continue;
-    if (assignedByBank[item.cardKey].has(item.key)) continue;
-    const hasUnassignedAlternative = automaticCandidates.some(candidate =>
-      candidate.cardKey === item.cardKey &&
-      remainingSlots[item.cardKey] > 0 &&
-      !assignedByBank[item.cardKey].has(candidate.key) &&
-      !globallyAssignedKeys.has(candidate.key)
-    );
+    const isExtra = isAlphaBank(item.cardKey) && item.alphaGroup === 'extra';
+    const capacity = isExtra ? remainingAlphaExtraSlots[item.cardKey] : remainingSlots[item.cardKey];
+    if (capacity <= 0) continue;
+    const localKey = assignmentKey(item);
+    if (assignedByBank[item.cardKey].has(localKey)) continue;
+    const hasUnassignedAlternative = automaticCandidates.some(candidate => {
+      if (candidate.cardKey !== item.cardKey) return false;
+      const candidateExtra = isAlphaBank(candidate.cardKey) && candidate.alphaGroup === 'extra';
+      const candidateCapacity = candidateExtra ? remainingAlphaExtraSlots[candidate.cardKey] : remainingSlots[candidate.cardKey];
+      return candidateCapacity > 0 && !assignedByBank[item.cardKey].has(assignmentKey(candidate)) &&
+        (!globalAssignmentOwner.has(candidate.key) || globalAssignmentOwner.get(candidate.key) === item.cardKey);
+    });
     if (hasUnassignedAlternative) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
-    assignedByBank[item.cardKey].add(item.key);
+    assignedByBank[item.cardKey].add(localKey);
     globallyAssignedKeys.add(item.key);
-    remainingSlots[item.cardKey]--;
+    globalAssignmentOwner.set(item.key, item.cardKey);
+    if (isExtra) remainingAlphaExtraSlots[item.cardKey]--;
+    else remainingSlots[item.cardKey]--;
   }
 
   return chosenIdsByBank;
@@ -2079,6 +2123,7 @@ function renderPlan() {
     const chosenCats = bankData.categories.filter(c => chosenSet.has(c.id));
     const isFixed = Array.isArray(bankData.fixedCategoryIds);
     const isPSB = getBaseBankName(bankName) === 'ПСБ';
+    const isAlpha = getBaseBankName(bankName) === 'Альфа Банк';
 
     // Для ПСБ показываем ставку категории без сложения одинаковых записей.
     const grouped = {};
@@ -2096,6 +2141,8 @@ function renderPlan() {
     });
 
     const manualSelectedCount = chosenCats.filter(c => !c.fromBank).length;
+    const alphaMainCount = chosenCats.filter(c => !c.fromBank && Number(c.percent) !== 4).length;
+    const alphaExtraCount = chosenCats.filter(c => !c.fromBank && Number(c.percent) === 4).length;
 
     let itemsHtml = '';
     const groupsArr = Object.values(grouped).sort((a, b) => b.totalPercent - a.totalPercent);
@@ -2121,7 +2168,7 @@ function renderPlan() {
           <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
           <button type="button" class="btn ${isFixed ? 'btn-outline' : 'btn-success'} btn-sm" onclick="togglePlanLock('${bankName.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">${isFixed ? '✓ Зафиксировано · Снять' : '🔒 Зафиксировать категории'}</button>
         </div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Слотов: <b>${manualSelectedCount} из ${isPSB ? 3 : bankData.slots}</b>${isFixed ? ' · Выбор сохранён' : ''}${isPSB ? ' · По одной категории из групп 5%, 3% и 2%' : ''}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">${isAlpha ? `Основные: <b>${alphaMainCount}/3</b> · Дополнительные: <b>${alphaExtraCount}/1</b>` : `Слотов: <b>${manualSelectedCount} из ${isPSB ? 3 : bankData.slots}</b>`}${isFixed ? ' · Выбор сохранён' : ''}${isPSB ? ' · По одной категории из групп 5%, 3% и 2%' : ''}</div>
         ${itemsHtml}
       </div>
     `;
@@ -2488,6 +2535,15 @@ function renderBanks() {
         rowsHtml += `<div style="font-size:13px;font-weight:800;color:var(--muted);padding:10px 0 3px;border-bottom:1px solid var(--border);">Без кэшбэка / другие</div>`;
         rowsHtml += otherCats.map(renderCategoryRow).join('');
       }
+    } else if (getBaseBankName(bankName) === 'Альфа Банк') {
+      const mainCats = (bankData.categories || []).filter(cat => Number(cat.percent) !== 4);
+      const extraCats = (bankData.categories || []).filter(cat => Number(cat.percent) === 4);
+      const mainSelected = mainCats.filter(cat => !cat.fromBank && cat.manualSelected).length;
+      const extraSelected = extraCats.filter(cat => !cat.fromBank && cat.manualSelected).length;
+      rowsHtml += `<div style="font-size:13px;font-weight:800;color:var(--primary);padding:10px 0 3px;border-bottom:1px solid var(--border);">Основные категории · выбрано ${mainSelected}/3</div>`;
+      rowsHtml += mainCats.length ? mainCats.map(renderCategoryRow).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 0;">Категорий пока нет</div>';
+      rowsHtml += `<div style="font-size:13px;font-weight:800;color:var(--primary);padding:10px 0 3px;border-bottom:1px solid var(--border);">Дополнительные категории (4%) · выбрано ${extraSelected}/1</div>`;
+      rowsHtml += extraCats.length ? extraCats.map(renderCategoryRow).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 0;">Категорий пока нет</div>';
     } else {
       rowsHtml = (bankData.categories || []).map(renderCategoryRow).join('');
     }
@@ -2497,8 +2553,7 @@ function renderBanks() {
         <div class="flex-between" style="padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:6px;">
           <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
           <div style="display:flex;align-items:center;gap:6px;">
-            <span style="font-size:12px;color:var(--muted);">Слотов:</span>
-            <input type="number" min="1" max="10" value="${bankData.slots}" onchange="updateSlots('${bankName}', this.value)" style="width:52px;padding:4px 6px;font-size:12px;">
+            ${getBaseBankName(bankName) === 'Альфа Банк' ? '<span style="font-size:12px;color:var(--muted);">Лимит: 3 + 1</span>' : `<span style="font-size:12px;color:var(--muted);">Слотов:</span><input type="number" min="1" max="10" value="${bankData.slots}" onchange="updateSlots('${bankName}', this.value)" style="width:52px;padding:4px 6px;font-size:12px;">`}
             <button class="icon-btn" onclick="deleteBank('${bankName}')" title="Удалить банк">✕</button>
           </div>
         </div>
@@ -2520,6 +2575,16 @@ function toggleCatActive(bankName, catId) {
         ).length;
         if (sameRateSelected >= 1) {
           alert(`Для группы ${Number(cat.percent)}% уже выбрана категория. Сначала снимите с неё ручной выбор.`);
+          return;
+        }
+      } else if (getBaseBankName(bankName) === 'Альфа Банк') {
+        const extra = Number(cat.percent) === 4;
+        const groupSelected = (bankData.categories || []).filter(item =>
+          !item.fromBank && item.manualSelected && (Number(item.percent) === 4) === extra
+        ).length;
+        const groupLimit = extra ? 1 : 3;
+        if (groupSelected >= groupLimit) {
+          alert(extra ? 'Дополнительная категория уже выбрана. Можно выбрать только одну категорию со ставкой 4%.' : 'Все три основные категории уже выбраны. Сначала снимите выбор с одной из них.');
           return;
         }
       } else {

@@ -1851,7 +1851,13 @@ function computeOptimalPlan() {
   const priorityKeys = RECOMMENDATION_CATEGORY_GROUPS.map(group => group.name);
   const priorityRank = new Map(priorityKeys.map((key, index) => [key, index]));
   const stableTextCompare = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'ru', { sensitivity: 'base' });
-  const percentValue = item => Number(item.cat.percent) || 0;
+  const percentValue = item => {
+    const ownPercent = Number(item.cat.percent) || 0;
+    const bankBonus = (appState.banks[item.cardKey]?.categories || [])
+      .filter(cat => cat.fromBank && !cat.excludeFromRecommendations && isCategoryInDateRange(cat) && recommendationCategoryKey(cat.name) === item.key)
+      .reduce((sum, cat) => sum + (Number(cat.percent) || 0), 0);
+    return ownPercent + bankBonus;
+  };
 
   // Сортируем исходные записи заранее: результат не зависит от порядка
   // банков и категорий в сохранённых данных.
@@ -1874,8 +1880,8 @@ function computeOptimalPlan() {
       const key = recommendationCategoryKey(cat.name);
       if (cat.fromBank) {
         chosenIdsByBank[cardKey].add(cat.id);
-        // Категория от банка не занимает слот, но не дублируется на этой же карте.
-        assignedByBank[cardKey].add(key);
+        // Категория от банка не занимает слот. Если есть ручная категория
+        // с тем же названием, её процент суммируется с банковским бонусом.
       } else if (baseBank === 'ПСБ') {
         // Для ПСБ фиксируются отдельные категории по каждой ставке;
         // общий fixedCategoryIds не должен блокировать остальные процентные группы.
@@ -1902,6 +1908,16 @@ function computeOptimalPlan() {
         .filter(cat => cat.fromBank && !cat.excludeFromRecommendations && isCategoryInDateRange(cat) && Number(cat.percent) === pct)
         .map(cat => recommendationCategoryKey(cat.name)));
       const candidates = groups[pct].filter(item => !alreadyProvidedByBank.has(item.key)).sort((a, b) => {
+        const hasBetterOtherCard = item => Object.entries(appState.banks).some(([otherCardKey, otherBank]) =>
+          otherCardKey !== item.cardKey && (otherBank.categories || []).some(otherCat =>
+            !otherCat.fromBank && !otherCat.excludeFromRecommendations && isCategoryInDateRange(otherCat) &&
+            recommendationCategoryKey(otherCat.name) === item.key &&
+            percentValue({ cardKey: otherCardKey, key: item.key, cat: otherCat }) > percentValue(item)
+          )
+        );
+        const aHasBetter = hasBetterOtherCard(a) ? 1 : 0;
+        const bHasBetter = hasBetterOtherCard(b) ? 1 : 0;
+        if (aHasBetter !== bHasBetter) return aHasBetter - bHasBetter;
         const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;
         const rankB = priorityRank.has(b.key) ? priorityRank.get(b.key) : Number.MAX_SAFE_INTEGER;
         return rankA - rankB || stableTextCompare(a.cat.name, b.cat.name);
@@ -1938,10 +1954,26 @@ function computeOptimalPlan() {
   // там, где процент выше. При равных процентах учитывается порядок
   // приоритетов категорий и стабильная сортировка банков.
   const globallyAssignedKeys = new Set();
-  for (const [cardKey, ids] of Object.entries(chosenIdsByBank)) {
-    const categories = appState.banks[cardKey]?.categories || [];
+  // Банковская категория сама по себе резервирует направление только тогда,
+  // когда на этой же карте нет ручной категории, способной увеличить итоговый процент.
+  for (const [cardKey, cardData] of Object.entries(appState.banks)) {
+    const categories = cardData.categories || [];
     for (const cat of categories) {
-      if (ids.has(cat.id)) globallyAssignedKeys.add(recommendationCategoryKey(cat.name));
+      if (!cat.fromBank || cat.excludeFromRecommendations || !isCategoryInDateRange(cat)) continue;
+      const key = recommendationCategoryKey(cat.name);
+      const hasStackableManual = categories.some(other =>
+        !other.fromBank && !other.excludeFromRecommendations && isCategoryInDateRange(other) &&
+        recommendationCategoryKey(other.name) === key &&
+        (getBaseBankName(cardKey) === 'ПСБ' ? [5, 3, 2].includes(Number(other.percent)) : true)
+      );
+      if (!hasStackableManual) globallyAssignedKeys.add(key);
+    }
+  }
+  // Уже выбранные категории ПСБ тоже участвуют в распределении между банками.
+  for (const [cardKey, ids] of Object.entries(chosenIdsByBank)) {
+    if (getBaseBankName(cardKey) !== 'ПСБ') continue;
+    for (const cat of (appState.banks[cardKey]?.categories || [])) {
+      if (ids.has(cat.id) && !cat.fromBank) globallyAssignedKeys.add(recommendationCategoryKey(cat.name));
     }
   }
 

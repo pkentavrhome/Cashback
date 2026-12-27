@@ -209,23 +209,34 @@
       #headerCurrentDate { font-size:8px; }
       .header-account #googleLoginBtn { font-size:8px; padding:3px 4px; }
     }
+    /* Служебные блоки остаются в обычном потоке вне вкладки банков;
+       форма и заголовок банков показываются только при открытой вкладке «Ваши банки». */
+    #bankControlsColumn { display:contents; }
+    #bankEntryForm, #banksHeader { display:none; }
+    main.container.banks-wide #bankEntryForm { display:block; }
+    main.container.banks-wide #banksHeader { display:flex; }
+
     /* На компьютере таблица занимает 70% доступной ширины; на телефоне
        сохраняется адаптивное отображение с горизонтальной прокруткой при необходимости. */
     @media (min-width: 900px) {
       main.container.compare-wide,
       main.container.banks-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
-      /* В режиме банков: слева служебные блоки, справа — три колонки банков. */
+      /* Единая сетка 4×N: служебная колонка занимает первую ячейку,
+         карточки банков заполняют три ячейки справа и далее идут по строкам. */
       main.container.banks-wide { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; align-items:start; }
-      main.container.banks-wide #tab-banks { display:contents; }
+      main.container.banks-wide #bankControlsColumn { display:flex; flex-direction:column; gap:14px; grid-column:1; width:100%; min-width:0; }
       main.container.banks-wide #monthWorkspaceBar,
       main.container.banks-wide #dataManagementToolbar,
-      main.container.banks-wide #tab-banks > .card:first-of-type { grid-column:1; width:100%; max-width:none; margin:0; min-width:0; }
+      main.container.banks-wide #bankEntryForm { width:100%; max-width:none; margin:0; min-width:0; }
+      main.container.banks-wide #banksHeader { margin:0 !important; }
+      main.container.banks-wide #tab-banks,
+      main.container.banks-wide #banksList { display:contents; }
       main.container.banks-wide #tab-banks > h2 { display:none; }
-      main.container.banks-wide #tab-banks > .flex-between,
-      main.container.banks-wide #banksList { grid-column:2 / 5; min-width:0; }
-      main.container.banks-wide #tab-banks > .flex-between { margin-bottom:0 !important; }
-      main.container.banks-wide #banksList { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; align-items:start; }
-      main.container.banks-wide #banksList > .card { min-width:0; margin-bottom:0; }
+      main.container.banks-wide #bankEntryForm { display:block; }
+      main.container.banks-wide #banksHeader { display:flex; }
+      main.container.banks-wide #banksList > .card { min-width:0; margin:0; }
+      main.container:not(.banks-wide) #bankEntryForm,
+      main.container:not(.banks-wide) #banksHeader { display:none; }
       #tab-compare .comparison-scroll { width:70%; max-width:100%; margin:0 auto; overflow-x:auto; }
       #tab-compare .comparison-table { width:100%; min-width:0; table-layout:fixed; font-size:clamp(9px, 0.68vw, 11px); }
       #tab-compare .comparison-table th,
@@ -329,6 +340,7 @@
 </header>
 
 <main class="container">
+  <div id="bankControlsColumn">
   <div id="monthWorkspaceBar" class="card" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:12px auto;">
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button type="button" id="currentMonthBtn" class="btn btn-primary" style="width:auto;margin:0;" onclick="switchWorkspace('current')">Текущий месяц</button>
@@ -347,6 +359,48 @@
       <input type="file" id="importDataFile" accept=".json,application/json" style="display:none" onchange="importDataFile(event)">
     </div>
     <div id="localChangesNotice" style="font-size:11px;color:var(--muted);margin-top:8px;">Изменения пока хранятся только на этом компьютере.</div>
+  </div>
+  <div id="bankEntryForm" class="card">
+      <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 15 категорий; для ПСБ — до 30)</div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
+        <div>
+          <label class="label">Банк</label>
+          <select id="bankSelect" onchange="renderBatchRowsLimit()">
+            <option value="Альфа Банк">Альфа Банк</option>
+            <option value="ОТП банк">ОТП банк</option>
+            <option value="ВТБ банк">ВТБ банк</option>
+            <option value="МТС банк">МТС банк</option>
+            <option value="Т-Банк">Т-Банк</option>
+            <option value="Сбербанк">Сбербанк</option>
+            <option value="Яндекс Пэй">Яндекс Пэй</option>
+            <option value="Райфайзен Банк">Райфайзен Банк</option>
+            <option value="Ozon банк">Ozon банк</option>
+            <option value="ПСБ">ПСБ</option>
+          </select>
+          <input type="text" id="customBankInput" placeholder="Или введите название нового банка" maxlength="60" style="margin-top:7px;" oninput="renderBatchRowsLimit()">
+          <label class="label" for="cardNameInput" style="margin-top:8px;">Название карты</label>
+          <input type="text" id="cardNameInput" placeholder="Например: Основная, Детская, Кредитная" value="Основная" maxlength="40">
+        </div>
+        <div>
+          <label class="label">Слотов (шт.)</label>
+          <input type="number" id="bankSlotsInput" value="3" min="1" max="10">
+        </div>
+      </div>
+
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
+        🎁 — категория от банка (не тратит слот и суммируется с ручной)
+      </div>
+      <div id="batchRows"></div>
+      <button type="button" id="addBatchCategoryBtn" class="btn btn-outline btn-sm" style="margin:2px 0 8px;width:100%;" onclick="addBatchRow()">＋ Добавить категорию</button>
+      <div id="batchRowsLimit" style="font-size:11px;color:var(--muted);margin-bottom:8px;">Добавлено полей: 1 из 15</div>
+      <datalist id="batchCategorySuggestions"></datalist>
+
+      <button class="btn btn-primary" style="margin-top:8px;" onclick="saveBatch()">Сохранить категории в банк</button>
+  </div>
+  <div id="banksHeader" class="flex-between" style="margin-bottom:8px;">
+    <span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span>
+    <button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button>
+  </div>
   </div>
 
   <!-- ВКЛАДКА 1: ЧЕМ ПЛАТИТЬ -->
@@ -385,48 +439,6 @@
   <!-- ВКЛАДКА 3: ВАШИ БАНКИ И УСЛОВИЯ -->
   <section id="tab-banks" class="hidden">
     <h2 class="tab-page-title" id="page-title-banks"></h2>
-    <div class="card">
-      <div style="font-size:15px;font-weight:800;margin-bottom:10px;">➕ Добавить условия банка (до 15 категорий; для ПСБ — до 30)</div>
-      <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:10px;">
-        <div>
-          <label class="label">Банк</label>
-          <select id="bankSelect" onchange="renderBatchRowsLimit()">
-            <option value="Альфа Банк">Альфа Банк</option>
-            <option value="ОТП банк">ОТП банк</option>
-            <option value="ВТБ банк">ВТБ банк</option>
-            <option value="МТС банк">МТС банк</option>
-            <option value="Т-Банк">Т-Банк</option>
-            <option value="Сбербанк">Сбербанк</option>
-            <option value="Яндекс Пэй">Яндекс Пэй</option>
-            <option value="Райфайзен Банк">Райфайзен Банк</option>
-            <option value="Ozon банк">Ozon банк</option>
-            <option value="ПСБ">ПСБ</option>
-          </select>
-          <input type="text" id="customBankInput" placeholder="Или введите название нового банка" maxlength="60" style="margin-top:7px;" oninput="renderBatchRowsLimit()">
-          <label class="label" for="cardNameInput" style="margin-top:8px;">Название карты</label>
-          <input type="text" id="cardNameInput" placeholder="Например: Основная, Детская, Кредитная" value="Основная" maxlength="40">
-        </div>
-        <div>
-          <label class="label">Слотов (шт.)</label>
-          <input type="number" id="bankSlotsInput" value="3" min="1" max="10">
-        </div>
-      </div>
-
-      <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">
-        🎁 — категория от банка (не тратит слот и суммируется с ручной)
-      </div>
-      <div id="batchRows"></div>
-      <button type="button" id="addBatchCategoryBtn" class="btn btn-outline btn-sm" style="margin:2px 0 8px;width:100%;" onclick="addBatchRow()">＋ Добавить категорию</button>
-      <div id="batchRowsLimit" style="font-size:11px;color:var(--muted);margin-bottom:8px;">Добавлено полей: 1 из 15</div>
-      <datalist id="batchCategorySuggestions"></datalist>
-
-      <button class="btn btn-primary" style="margin-top:8px;" onclick="saveBatch()">Сохранить категории в банк</button>
-    </div>
-
-    <div class="flex-between" style="margin-bottom:8px;">
-      <span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span>
-      <button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button>
-    </div>
     <div id="banksList"></div>
   </section>
 

@@ -214,27 +214,24 @@
     #bankControlsColumn { display:contents; }
     #bankEntryForm, #banksHeader { display:none; }
     main.container.banks-wide #bankEntryForm { display:block; }
-    main.container.banks-wide #banksHeader { display:flex; }
 
     /* На компьютере таблица занимает 70% доступной ширины; на телефоне
        сохраняется адаптивное отображение с горизонтальной прокруткой при необходимости. */
     @media (min-width: 900px) {
       main.container.compare-wide,
       main.container.banks-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
-      /* Единая сетка 4×N: служебная колонка занимает первую ячейку,
-         карточки банков заполняют три ячейки справа и далее идут по строкам. */
+      /* Единая сетка 4×N: блок управления — первая ячейка,
+         затем карточки банков идут подряд слева направо и сверху вниз. */
       main.container.banks-wide { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; align-items:start; }
-      main.container.banks-wide #bankControlsColumn { display:flex; flex-direction:column; gap:14px; grid-column:1; width:100%; min-width:0; }
+      main.container.banks-wide #bankControlsColumn { display:flex; flex-direction:column; gap:14px; grid-column:auto; width:100%; min-width:0; }
       main.container.banks-wide #monthWorkspaceBar,
       main.container.banks-wide #dataManagementToolbar,
       main.container.banks-wide #bankEntryForm { width:100%; max-width:none; margin:0; min-width:0; }
-      main.container.banks-wide #banksHeader { margin:0 !important; }
-      main.container.banks-wide #tab-banks { display:block; grid-column:2 / 5; min-width:0; }
+      main.container.banks-wide #banksHeader { display:block; margin:0 !important; }
+      main.container.banks-wide #tab-banks { display:contents; }
       main.container.banks-wide #tab-banks > h2 { display:none; }
       main.container.banks-wide #bankEntryForm { display:block; }
-      main.container.banks-wide #banksHeader { display:none; }
-      main.container.banks-wide #banksList { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; align-items:start; }
-      main.container.banks-wide #banksList > .banks-list-header { grid-column:1 / -1; margin:0; }
+      main.container.banks-wide #banksList { display:contents; }
       main.container.banks-wide #banksList > .card { min-width:0; margin:0; }
       main.container:not(.banks-wide) #bankEntryForm,
       main.container:not(.banks-wide) #banksHeader { display:none; }
@@ -247,9 +244,6 @@
       #tab-compare .comparison-table td:first-child { width:18%; min-width:0; max-width:none; }
       #tab-compare .comparison-table .excluded-note { font-size:clamp(8px, 0.55vw, 9px); }
       #tab-compare .comparison-hint { display:none; }
-    }
-    @media (min-width: 1200px) {
-      main.container.banks-wide #banksList { grid-template-columns:repeat(3, minmax(0, 1fr)); }
     }
     .directory-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
     .directory-row:last-child { border-bottom: 0; }
@@ -342,6 +336,7 @@
 
 <main class="container">
   <div id="bankControlsColumn">
+  <div id="banksHeader" class="card"><div class="flex-between"><span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span><button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button></div></div>
   <div id="monthWorkspaceBar" class="card" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:12px auto;">
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button type="button" id="currentMonthBtn" class="btn btn-primary" style="width:auto;margin:0;" onclick="switchWorkspace('current')">Текущий месяц</button>
@@ -2517,12 +2512,15 @@ function renderBanks() {
   container.innerHTML = '';
 
   const entries = Object.entries(appState.banks).sort((a, b) => compareRussian(getBankCardLabel(a[0]), getBankCardLabel(b[0])));
-  const banksHeaderHtml = `<div class="card banks-list-header"><div class="flex-between"><span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span><button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button></div></div>`;
+  const banksHeader = document.getElementById('banksHeader');
+  const banksHeaderHtml = `<div class="flex-between"><span style="font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;">Мои банки</span><button class="icon-btn" style="font-size:12px;color:var(--danger);" onclick="clearAllData()">Очистить всё</button></div>`;
+  if (banksHeader) banksHeader.innerHTML = banksHeaderHtml;
+  const mobileHeaderHtml = window.matchMedia('(min-width: 900px)').matches ? '' : `<div class="card banks-list-header">${banksHeaderHtml}</div>`;
   if (entries.length === 0) {
-    container.innerHTML = banksHeaderHtml + `<div class="card" style="grid-column:1 / -1;text-align:center;color:var(--muted);">Список банков пуст</div>`;
+    container.innerHTML = mobileHeaderHtml + `<div class="card" style="text-align:center;color:var(--muted);">Список банков пуст</div>`;
     return;
   }
-  container.innerHTML = banksHeaderHtml;
+  container.innerHTML = mobileHeaderHtml;
 
   entries.forEach(([bankName, bankData], bankIndex) => {
     const renderCategoryRow = cat => {

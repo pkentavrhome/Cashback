@@ -312,6 +312,14 @@
 </header>
 
 <main class="container">
+  <div id="monthWorkspaceBar" class="card" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:12px auto;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" id="currentMonthBtn" class="btn btn-primary" style="width:auto;margin:0;" onclick="switchWorkspace('current')">Текущий месяц</button>
+      <button type="button" id="nextMonthBtn" class="btn btn-outline" style="width:auto;margin:0;" onclick="switchWorkspace('next')">Следующий месяц</button>
+    </div>
+    <button type="button" id="createNextMonthBtn" class="btn btn-success btn-sm" style="width:auto;margin:0;display:none;" onclick="createNextMonth()">＋ Новый месяц</button>
+    <span id="workspacePeriodLabel" style="font-size:12px;color:var(--muted);"></span>
+  </div>
   <div id="dataManagementToolbar" class="card data-management-toolbar">
     <div class="toolbar-title">Управление данными доступно в компьютерной версии</div>
     <div class="toolbar-actions">
@@ -636,65 +644,131 @@ else document.body.classList.remove('phone-readonly');
 
 // Сначала восстанавливаем данные этого устройства.
 // Если локального сохранения нет или оно повреждено, используем начальные данные.
-function loadLocalState() {
+function loadStoredWorkspaces() {
   try {
     const saved = localStorage.getItem('cashbackGuideStateV2');
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed && parsed.banks && typeof parsed.banks === 'object' &&
-          !Array.isArray(parsed.banks)) {
-        return parsed;
+      const payload = parsed && parsed.state ? parsed.state : parsed;
+      if (payload && payload.workspaces && isValidAppState(payload.workspaces.current)) {
+        return { current: payload.workspaces.current, next: isValidAppState(payload.workspaces.next) ? payload.workspaces.next : null };
       }
+      if (isValidAppState(payload)) return { current: payload, next: null };
       console.warn('Локальные данные Cashback имеют неверный формат. Используются начальные данные.');
     }
-  } catch (error) {
-    console.error('Не удалось прочитать локальные данные Cashback:', error);
-  }
-  return JSON.parse(JSON.stringify(DEFAULT_STATE));
+  } catch (error) { console.error('Не удалось прочитать локальные данные Cashback:', error); }
+  return { current: JSON.parse(JSON.stringify(DEFAULT_STATE)), next: null };
 }
 
-let appState = loadLocalState();
+const loadedWorkspaces = loadStoredWorkspaces();
+let currentMonthState = loadedWorkspaces.current;
+let nextMonthState = loadedWorkspaces.next;
+let activeWorkspace = 'current';
+let appState = currentMonthState;
 let archiveSelectedYear = '';
 let archiveSelectedMonth = '';
 
 function currentMonthKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
-
+function shiftMonthKey(key, delta = 1) {
+  const [y, m] = String(key).split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return currentMonthKey(d);
+}
+function monthLabel(key) {
+  if (!/^\d{4}-\d{2}$/.test(String(key || ''))) return '';
+  const [y,m] = key.split('-').map(Number);
+  return `${new Intl.DateTimeFormat('ru-RU', {month:'long'}).format(new Date(y,m-1,1))} ${y}`;
+}
+function serializeWorkspaceData() {
+  return { schemaVersion: 3, workspaces: { current: currentMonthState, next: nextMonthState }, activeWorkspace };
+}
+function persistLocalData() {
+  localStorage.setItem('cashbackGuideStateV2', JSON.stringify(serializeWorkspaceData()));
+}
+function createEmptyMonthState(sourceState, periodKey) {
+  return {
+    banks: {},
+    categoryDirectory: JSON.parse(JSON.stringify(sourceState.categoryDirectory || {})),
+    archives: {},
+    currentPeriod: periodKey,
+    cardStructureVersion: sourceState.cardStructureVersion || 1,
+    categoryDirectorySeedVersion: sourceState.categoryDirectorySeedVersion || 0
+  };
+}
+function initializeNextMonthState() {
+  if (nextMonthState) return false;
+  const baseKey = currentMonthState.currentPeriod || currentMonthKey();
+  nextMonthState = createEmptyMonthState(currentMonthState, shiftMonthKey(baseKey, 1));
+  persistLocalData();
+  return true;
+}
 function ensureMonthlyArchiveState() {
   let changed = false;
-  if (!appState.archives || typeof appState.archives !== 'object' || Array.isArray(appState.archives)) {
-    appState.archives = {};
-    changed = true;
-  }
+  if (!currentMonthState.archives || typeof currentMonthState.archives !== 'object' || Array.isArray(currentMonthState.archives)) { currentMonthState.archives = {}; changed = true; }
   const nowKey = currentMonthKey();
-  if (!appState.currentPeriod) {
-    // Для уже существующих пользователей начинаем отсчёт с текущего месяца,
-    // не создавая ложный архив из данных неизвестного периода.
-    appState.currentPeriod = nowKey;
-    changed = true;
-    return changed;
-  }
-  if (String(appState.currentPeriod) < nowKey) {
-    const closedKey = String(appState.currentPeriod);
-    if (!appState.archives[closedKey]) {
-      const snapshotBanks = JSON.parse(JSON.stringify(appState.banks || {}));
-      appState.archives[closedKey] = {
-        period: closedKey,
-        savedAt: new Date().toISOString(),
-        banks: snapshotBanks
-      };
+  if (!currentMonthState.currentPeriod) { currentMonthState.currentPeriod = nowKey; changed = true; }
+  // Закрываем каждый пропущенный месяц последовательно, не теряя подготовленный набор.
+  while (String(currentMonthState.currentPeriod) < nowKey) {
+    const closedKey = String(currentMonthState.currentPeriod);
+    const previousArchives = currentMonthState.archives || {};
+    if (!previousArchives[closedKey]) {
+      previousArchives[closedKey] = { period: closedKey, savedAt: new Date().toISOString(), banks: JSON.parse(JSON.stringify(currentMonthState.banks || {})), categoryDirectory: JSON.parse(JSON.stringify(currentMonthState.categoryDirectory || {})) };
     }
-    // Сохраняем сами карты и число слотов, но новый месяц начинаем без категорий.
-    const freshBanks = {};
-    Object.entries(appState.banks || {}).forEach(([key, data]) => {
-      freshBanks[key] = { slots: Math.max(1, Number(data?.slots) || 1), categories: [] };
-    });
-    appState.banks = freshBanks;
-    appState.currentPeriod = nowKey;
+    const expectedNextKey = shiftMonthKey(closedKey, 1);
+    if (nextMonthState && String(nextMonthState.currentPeriod) === expectedNextKey) {
+      currentMonthState = nextMonthState;
+      nextMonthState = null;
+    } else {
+      currentMonthState = createEmptyMonthState(currentMonthState, expectedNextKey);
+    }
+    currentMonthState.archives = previousArchives;
+    currentMonthState.currentPeriod = expectedNextKey;
     changed = true;
   }
+  if (activeWorkspace === 'next' && !nextMonthState) activeWorkspace = 'current';
+  appState = activeWorkspace === 'next' && nextMonthState ? nextMonthState : currentMonthState;
   return changed;
+}
+
+function switchWorkspace(which) {
+  if (which === 'next' && !nextMonthState) return alert('Следующий месяц ещё не создан. На компьютере нажми «Новый месяц» после 25-го числа.');
+  activeWorkspace = which === 'next' ? 'next' : 'current';
+  appState = activeWorkspace === 'next' ? nextMonthState : currentMonthState;
+  const archiveTab = document.getElementById('nav-archive');
+  if (archiveTab) archiveTab.classList.toggle('hidden', activeWorkspace === 'next');
+  if (activeWorkspace === 'next' && document.getElementById('tab-archive') && !document.getElementById('tab-archive').classList.contains('hidden')) switchTab('pay');
+  document.getElementById('currentMonthBtn')?.classList.toggle('btn-primary', activeWorkspace === 'current');
+  document.getElementById('currentMonthBtn')?.classList.toggle('btn-outline', activeWorkspace !== 'current');
+  document.getElementById('nextMonthBtn')?.classList.toggle('btn-primary', activeWorkspace === 'next');
+  document.getElementById('nextMonthBtn')?.classList.toggle('btn-outline', activeWorkspace !== 'next');
+  renderWorkspaceBar();
+  renderAll();
+  persistLocalData();
+}
+function renderWorkspaceBar() {
+  const nextBtn = document.getElementById('nextMonthBtn');
+  const createBtn = document.getElementById('createNextMonthBtn');
+  const currentBtn = document.getElementById('currentMonthBtn');
+  const label = document.getElementById('workspacePeriodLabel');
+  const now = new Date();
+  if (createBtn) createBtn.style.display = (!IS_PHONE_DEVICE && now.getDate() >= 25 && !nextMonthState) ? 'inline-flex' : 'none';
+  if (nextBtn) nextBtn.style.display = nextMonthState ? 'inline-flex' : 'none';
+  if (currentBtn) currentBtn.classList.toggle('btn-primary', activeWorkspace === 'current');
+  if (currentBtn) currentBtn.classList.toggle('btn-outline', activeWorkspace !== 'current');
+  if (nextBtn) nextBtn.classList.toggle('btn-primary', activeWorkspace === 'next');
+  if (nextBtn) nextBtn.classList.toggle('btn-outline', activeWorkspace !== 'next');
+  if (label) label.textContent = activeWorkspace === 'next' && nextMonthState ? `Подготовка: ${monthLabel(nextMonthState.currentPeriod)}` : `Действует: ${monthLabel(currentMonthState.currentPeriod)}`;
+}
+function createNextMonth() {
+  if (IS_PHONE_DEVICE) return;
+  if (new Date().getDate() < 25) return alert('Подготовка следующего месяца доступна с 25-го числа.');
+  if (nextMonthState) return switchWorkspace('next');
+  if (!confirm(`Создать набор на ${monthLabel(shiftMonthKey(currentMonthState.currentPeriod || currentMonthKey(), 1))}? Справочник будет скопирован, банки и категории начнутся пустыми.`)) return;
+  initializeNextMonthState();
+  switchWorkspace('next');
+  renderWorkspaceBar();
 }
 
 function setSyncStatus(message, isError = false) {
@@ -713,9 +787,15 @@ function isValidAppState(state) {
     !Array.isArray(state.banks);
 }
 
+function normalizeWorkspacePayload(payload) {
+  if (payload && payload.workspaces && isValidAppState(payload.workspaces.current)) return { current: payload.workspaces.current, next: isValidAppState(payload.workspaces.next) ? payload.workspaces.next : null };
+  if (isValidAppState(payload)) return { current: payload, next: null };
+  return null;
+}
+
 function saveState() {
   try {
-    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+    persistLocalData();
   } catch (error) {
     console.error('Ошибка локального сохранения:', error);
     setSyncStatus('Ошибка на устройстве', true);
@@ -738,12 +818,12 @@ function getMainCloudDocRef() {
 async function saveCloudManually() {
   if (IS_PHONE_DEVICE) return alert('Сохранение в облако доступно только с компьютера.');
   if (!currentUser) return alert('Сначала войди через Google.');
-  if (!confirm('Сохранить текущие данные этого компьютера в облако? Данные в облаке будут заменены текущими.')) return;
+  if (!confirm('Сохранить в облако текущий и подготовленный месяцы? Существующие данные в облаке будут заменены обоими наборами с этого компьютера.')) return;
   const docRef = getMainCloudDocRef();
   if (!docRef) return;
   setSyncStatus('Сохранение в облако…');
   try {
-    await docRef.set({ state: appState, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    await docRef.set({ state: serializeWorkspaceData(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
     hasUnsavedChanges = false;
     const notice = document.getElementById('localChangesNotice');
     if (notice) notice.textContent = 'Все изменения сохранены в облако.';
@@ -758,20 +838,21 @@ async function saveCloudManually() {
 async function loadCloudManually() {
   if (IS_PHONE_DEVICE) return alert('Загрузка из облака доступна только с компьютера.');
   if (!currentUser) return alert('Сначала войди через Google.');
-  if (!confirm('Загрузить данные из облака на этот компьютер? Несохранённые локальные изменения будут заменены.')) return;
+  if (!confirm('Загрузить из облака текущий и подготовленный месяцы? Несохранённые локальные изменения на этом компьютере будут заменены.')) return;
   const docRef = getMainCloudDocRef();
   if (!docRef) return;
   setSyncStatus('Загрузка из облака…');
   try {
     const snapshot = await docRef.get();
     const remoteState = snapshot.exists && snapshot.data() ? snapshot.data().state : null;
-    if (!isValidAppState(remoteState)) {
+    const remoteWorkspaces = normalizeWorkspacePayload(remoteState);
+    if (!remoteWorkspaces) {
       setSyncStatus('В облаке нет корректной базы', true);
       return alert('В облаке нет корректной базы данных. Локальные данные оставлены без изменений.');
     }
     applyingCloudData = true;
-    appState = remoteState;
-    localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+    currentMonthState = remoteWorkspaces.current; nextMonthState = remoteWorkspaces.next; activeWorkspace = 'current'; appState = currentMonthState;
+    persistLocalData();
     hasUnsavedChanges = false;
     renderAll();
     applyingCloudData = false;
@@ -789,7 +870,7 @@ async function loadCloudManually() {
 
 function exportDataFile() {
   if (IS_PHONE_DEVICE) return alert('Экспорт доступен только с компьютера.');
-  const payload = { format: 'cashbackGuideStateV2', exportedAt: new Date().toISOString(), state: appState };
+  const payload = { format: 'cashbackGuideStateV2', exportedAt: new Date().toISOString(), state: serializeWorkspaceData() };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -810,10 +891,11 @@ function importDataFile(event) {
     try {
       const parsed = JSON.parse(String(reader.result || ''));
       const importedState = parsed && parsed.state ? parsed.state : parsed;
-      if (!isValidAppState(importedState)) throw new Error('В файле нет корректной базы банков и категорий.');
-      if (!confirm('Заменить текущие данные на данные из выбранного файла? После проверки их можно будет отдельно сохранить в облако.')) return;
-      appState = importedState;
-      localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+      const importedWorkspaces = normalizeWorkspacePayload(importedState);
+      if (!importedWorkspaces) throw new Error('В файле нет корректной базы банков и категорий.');
+      if (!confirm('Заменить локальные данные обоих месяцев данными из выбранного файла? После проверки их можно будет отдельно сохранить в облако.')) return;
+      currentMonthState = importedWorkspaces.current; nextMonthState = importedWorkspaces.next; activeWorkspace = 'current'; appState = currentMonthState;
+      persistLocalData();
       hasUnsavedChanges = true;
       renderAll();
       const notice = document.getElementById('localChangesNotice');
@@ -891,7 +973,8 @@ auth.onAuthStateChanged(user => {
       return; // Никогда не создаём и не перезаписываем облачную базу автоматически.
     }
     const remoteState = snapshot.data() && snapshot.data().state;
-    if (!isValidAppState(remoteState)) {
+    const remoteWorkspaces = normalizeWorkspacePayload(remoteState);
+    if (!remoteWorkspaces) {
       cloudReady = false;
       setSyncStatus('В облаке некорректная база', true);
       return;
@@ -904,9 +987,11 @@ auth.onAuthStateChanged(user => {
       return;
     }
     applyingCloudData = true;
-    appState = remoteState;
+    currentMonthState = remoteWorkspaces.current; nextMonthState = remoteWorkspaces.next;
+    if (!nextMonthState) activeWorkspace = 'current';
+    appState = activeWorkspace === 'next' && nextMonthState ? nextMonthState : currentMonthState;
     try {
-      localStorage.setItem('cashbackGuideStateV2', JSON.stringify(appState));
+      persistLocalData();
     } catch (error) {
       console.error('Ошибка локального сохранения облачных данных:', error);
     }
@@ -2500,6 +2585,7 @@ updateHeaderCurrentDate();
 setInterval(updateHeaderCurrentDate, 60 * 1000);
 
 function switchTab(tab) {
+  if (tab === 'archive' && activeWorkspace === 'next') tab = 'pay';
   ['pay', 'plan', 'banks', 'directory', 'compare', 'archive'].forEach(t => {
     document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
     const menuItem = document.getElementById(`nav-${t}`);
@@ -2525,6 +2611,10 @@ document.addEventListener('keydown', event => {
 
 function renderAll() {
   const monthlyArchiveChanged = ensureMonthlyArchiveState();
+  appState = activeWorkspace === 'next' && nextMonthState ? nextMonthState : currentMonthState;
+  renderWorkspaceBar();
+  const archiveNav = document.getElementById('nav-archive');
+  if (archiveNav) archiveNav.classList.toggle('hidden', activeWorkspace === 'next');
   const cardStructureWasMigrated = migrateCardStructure();
   const directoryWasMigrated = ensureCategoryDirectory();
   const officialDirectoryWasSeeded = seedOfficialCategoryDirectory();
@@ -2534,17 +2624,30 @@ function renderAll() {
   refreshCategorySuggestions();
   renderDirectory();
   renderComparison();
-  renderArchive();
+  if (activeWorkspace === 'current') renderArchive();
   if (cardStructureWasMigrated || directoryWasMigrated || officialDirectoryWasSeeded || monthlyArchiveChanged) saveState();
 }
 
 initBatchRows();
+if (!currentMonthState.currentPeriod) currentMonthState.currentPeriod = currentMonthKey();
+appState = currentMonthState;
 const initialTabLabel = document.querySelector('#nav-pay span:last-child');
 if (initialTabLabel) document.getElementById('page-title-pay').textContent = initialTabLabel.textContent;
 sortBankPicker();
 document.getElementById('bankSelect').addEventListener('change', refreshCategorySuggestions);
 renderAll();
 initialRenderComplete = true;
+let lastObservedMonthKey = currentMonthKey();
+setInterval(() => {
+  const observed = currentMonthKey();
+  if (observed !== lastObservedMonthKey) {
+    lastObservedMonthKey = observed;
+    renderAll();
+    persistLocalData();
+  } else {
+    renderWorkspaceBar(); // Кнопка «Новый месяц» появляется и без перезагрузки приложения.
+  }
+}, 60 * 1000);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

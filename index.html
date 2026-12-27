@@ -214,12 +214,18 @@
     @media (min-width: 900px) {
       main.container.compare-wide,
       main.container.banks-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
+      /* В режиме банков: слева служебные блоки, справа — три колонки банков. */
+      main.container.banks-wide { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; align-items:start; }
+      main.container.banks-wide #tab-banks { display:contents; }
+      main.container.banks-wide #monthWorkspaceBar,
+      main.container.banks-wide #dataManagementToolbar,
+      main.container.banks-wide #tab-banks > .card:first-of-type { grid-column:1; width:100%; max-width:none; margin:0; min-width:0; }
+      main.container.banks-wide #tab-banks > h2 { display:none; }
+      main.container.banks-wide #tab-banks > .flex-between,
+      main.container.banks-wide #banksList { grid-column:2 / 5; min-width:0; }
+      main.container.banks-wide #tab-banks > .flex-between { margin-bottom:0 !important; }
       main.container.banks-wide #banksList { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; align-items:start; }
       main.container.banks-wide #banksList > .card { min-width:0; margin-bottom:0; }
-      /* Служебные панели и форма ввода остаются компактными, как на телефоне. */
-      #monthWorkspaceBar,
-      #dataManagementToolbar,
-      main.container.banks-wide #tab-banks > .card:first-of-type { max-width:560px; margin-left:0; margin-right:auto; }
       #tab-compare .comparison-scroll { width:70%; max-width:100%; margin:0 auto; overflow-x:auto; }
       #tab-compare .comparison-table { width:100%; min-width:0; table-layout:fixed; font-size:clamp(9px, 0.68vw, 11px); }
       #tab-compare .comparison-table th,
@@ -231,7 +237,7 @@
       #tab-compare .comparison-hint { display:none; }
     }
     @media (min-width: 1200px) {
-      main.container.banks-wide #banksList { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+      main.container.banks-wide #banksList { grid-template-columns:repeat(3, minmax(0, 1fr)); }
     }
     .directory-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
     .directory-row:last-child { border-bottom: 0; }

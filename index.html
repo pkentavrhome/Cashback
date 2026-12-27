@@ -1876,15 +1876,17 @@ function computeOptimalPlan() {
         chosenIdsByBank[cardKey].add(cat.id);
         // Категория от банка не занимает слот, но не дублируется на этой же карте.
         assignedByBank[cardKey].add(key);
+      } else if (baseBank === 'ПСБ') {
+        // Для ПСБ фиксируются отдельные категории по каждой ставке;
+        // общий fixedCategoryIds не должен блокировать остальные процентные группы.
+        const pct = Number(cat.percent);
+        if ([5, 3, 2].includes(pct)) psbCandidatesByBank[cardKey][pct].push({ cardKey, baseBank, cat, key });
       } else if (fixedIds) {
         // Зафиксированный банк больше не пересчитывается алгоритмом.
         if (fixedIds.has(String(cat.id))) {
           chosenIdsByBank[cardKey].add(cat.id);
           assignedByBank[cardKey].add(key);
         }
-      } else if (baseBank === 'ПСБ') {
-        const pct = Number(cat.percent);
-        if ([5, 3, 2].includes(pct)) psbCandidatesByBank[cardKey][pct].push({ cardKey, baseBank, cat, key });
       } else {
         manualCandidates.push({ cardKey, baseBank, cat, key });
         if (priorityRank.has(key)) breadthByBank[baseBank].add(key);
@@ -1896,12 +1898,17 @@ function computeOptimalPlan() {
   // Ручной выбор во вкладке «Ваши банки» имеет приоритет внутри своей группы.
   for (const [cardKey, groups] of Object.entries(psbCandidatesByBank)) {
     for (const pct of [5, 3, 2]) {
-      const candidates = groups[pct].sort((a, b) => {
+      const alreadyProvidedByBank = new Set((appState.banks[cardKey]?.categories || [])
+        .filter(cat => cat.fromBank && !cat.excludeFromRecommendations && isCategoryInDateRange(cat) && Number(cat.percent) === pct)
+        .map(cat => recommendationCategoryKey(cat.name)));
+      const candidates = groups[pct].filter(item => !alreadyProvidedByBank.has(item.key)).sort((a, b) => {
         const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;
         const rankB = priorityRank.has(b.key) ? priorityRank.get(b.key) : Number.MAX_SAFE_INTEGER;
         return rankA - rankB || stableTextCompare(a.cat.name, b.cat.name);
       });
-      const selected = candidates.find(item => item.cat.manualSelected) || candidates[0];
+      const psbFixedIds = new Set((appState.banks[cardKey]?.fixedCategoryIds || []).map(String));
+      const selected = candidates.find(item => item.cat.manualSelected) ||
+        candidates.find(item => psbFixedIds.has(String(item.cat.id))) || candidates[0];
       if (selected) chosenIdsByBank[cardKey].add(selected.cat.id);
     }
   }
@@ -1926,40 +1933,58 @@ function computeOptimalPlan() {
       stableTextCompare(a.cat.id, b.cat.id);
   };
 
-  // Заполняем приоритетные категории отдельно для каждой карты.
-  // Совпадение категории у другого банка больше не блокирует рекомендацию.
-  for (const priorityKey of priorityKeys) {
-    const candidates = manualCandidates
-      .filter(item => item.key === priorityKey && !item.cat.manualSelected &&
-        !assignedByBank[item.cardKey].has(item.key) && remainingSlots[item.cardKey] > 0)
-      .sort(compareCandidates);
-    const bestByCard = new Map();
-    for (const item of candidates) {
-      if (!bestByCard.has(item.cardKey)) bestByCard.set(item.cardKey, item);
-    }
-    for (const [cardKey, chosen] of bestByCard) {
-      if (remainingSlots[cardKey] <= 0) continue;
-      chosenIdsByBank[cardKey].add(chosen.cat.id);
-      assignedByBank[cardKey].add(priorityKey);
-      remainingSlots[cardKey]--;
+  // Сначала распределяем категории между банками по максимальной ставке.
+  // Одна и та же категория автоматически рекомендуется в одном банке —
+  // там, где процент выше. При равных процентах учитывается порядок
+  // приоритетов категорий и стабильная сортировка банков.
+  const globallyAssignedKeys = new Set();
+  for (const [cardKey, ids] of Object.entries(chosenIdsByBank)) {
+    const categories = appState.banks[cardKey]?.categories || [];
+    for (const cat of categories) {
+      if (ids.has(cat.id)) globallyAssignedKeys.add(recommendationCategoryKey(cat.name));
     }
   }
 
-  // Оставшиеся свободные слоты каждой карты заполняем лучшими доступными
-  // категориями по проценту кэшбэка и заданному порядку приоритетов.
-  const remainder = manualCandidates
-    .filter(item => !item.cat.manualSelected && !assignedByBank[item.cardKey].has(item.key) && remainingSlots[item.cardKey] > 0)
-    .sort((a, b) => {
-      if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
-      const rankA = priorityRank.has(a.key) ? priorityRank.get(a.key) : Number.MAX_SAFE_INTEGER;
-      const rankB = priorityRank.has(b.key) ? priorityRank.get(b.key) : Number.MAX_SAFE_INTEGER;
-      if (rankA !== rankB) return rankA - rankB;
-      return compareCandidates(a, b) || stableTextCompare(a.key, b.key);
-    });
-  for (const item of remainder) {
-    if (remainingSlots[item.cardKey] <= 0 || assignedByBank[item.cardKey].has(item.key)) continue;
+  const rankOf = key => priorityRank.has(key) ? priorityRank.get(key) : Number.MAX_SAFE_INTEGER;
+  const compareByValue = (a, b) => {
+    if (percentValue(b) !== percentValue(a)) return percentValue(b) - percentValue(a);
+    if (rankOf(a.key) !== rankOf(b.key)) return rankOf(a.key) - rankOf(b.key);
+    return compareCandidates(a, b);
+  };
+
+  // Ручные отметки уже учтены выше. Автоматически выбираем сначала
+  // самые высокие проценты, не дублируя категорию между банками,
+  // пока у карты есть другие доступные категории.
+  const automaticCandidates = manualCandidates
+    .filter(item => !item.cat.manualSelected)
+    .sort(compareByValue);
+
+  for (const item of automaticCandidates) {
+    if (remainingSlots[item.cardKey] <= 0) continue;
+    if (assignedByBank[item.cardKey].has(item.key)) continue;
+    if (globallyAssignedKeys.has(item.key)) continue;
     chosenIdsByBank[item.cardKey].add(item.cat.id);
     assignedByBank[item.cardKey].add(item.key);
+    globallyAssignedKeys.add(item.key);
+    remainingSlots[item.cardKey]--;
+  }
+
+  // Если у конкретной карты после распределения уникальных категорий
+  // остались свободные слоты и больше нет других доступных категорий,
+  // разрешаем повторить категорию, уже назначенную другому банку.
+  for (const item of automaticCandidates) {
+    if (remainingSlots[item.cardKey] <= 0) continue;
+    if (assignedByBank[item.cardKey].has(item.key)) continue;
+    const hasUnassignedAlternative = automaticCandidates.some(candidate =>
+      candidate.cardKey === item.cardKey &&
+      remainingSlots[item.cardKey] > 0 &&
+      !assignedByBank[item.cardKey].has(candidate.key) &&
+      !globallyAssignedKeys.has(candidate.key)
+    );
+    if (hasUnassignedAlternative) continue;
+    chosenIdsByBank[item.cardKey].add(item.cat.id);
+    assignedByBank[item.cardKey].add(item.key);
+    globallyAssignedKeys.add(item.key);
     remainingSlots[item.cardKey]--;
   }
 
@@ -2021,22 +2046,24 @@ function renderPlan() {
     const chosenSet = plan[bankName] || new Set();
     const chosenCats = bankData.categories.filter(c => chosenSet.has(c.id));
     const isFixed = Array.isArray(bankData.fixedCategoryIds);
+    const isPSB = getBaseBankName(bankName) === 'ПСБ';
 
-    // Группируем по имени категории для наглядного суммирования
+    // Для ПСБ показываем ставку категории без сложения одинаковых записей.
     const grouped = {};
     chosenCats.forEach(c => {
       const k = normalizeCatName(c.name);
       if (!grouped[k]) {
         grouped[k] = { name: c.name, totalPercent: 0, parts: [], fromBank: false, manuallySelected: false };
       }
-      grouped[k].totalPercent += c.percent;
+      grouped[k].totalPercent = isPSB
+        ? Math.max(grouped[k].totalPercent, Number(c.percent) || 0)
+        : grouped[k].totalPercent + (Number(c.percent) || 0);
       grouped[k].fromBank = grouped[k].fromBank || !!c.fromBank;
       grouped[k].manuallySelected = grouped[k].manuallySelected || !!c.manualSelected;
       grouped[k].parts.push(`${c.percent}%${c.fromBank ? ' (от банка)' : ''}`);
     });
 
     const manualSelectedCount = chosenCats.filter(c => !c.fromBank).length;
-    const isPSB = getBaseBankName(bankName) === 'ПСБ';
 
     let itemsHtml = '';
     const groupsArr = Object.values(grouped).sort((a, b) => b.totalPercent - a.totalPercent);
@@ -2135,10 +2162,17 @@ function renderComparison() {
       const key = comparisonCategoryKey(cat.name);
       if (!categoryRows.has(key)) categoryRows.set(key, key);
       const current = values.get(key) || { percent: 0, parts: [], recommended: false, fromBank: false, manuallySelected: false, excludedCount: 0, includedCount: 0 };
-      current.percent += Number(cat.percent) || 0;
+      if (getBaseBankName(cardKey) === 'ПСБ') {
+        if ((Number(cat.percent) || 0) > current.percent) {
+          current.percent = Number(cat.percent) || 0;
+          current.parts = [`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}${cat.excludeFromRecommendations ? ' · не учитывать' : ''}`];
+        }
+      } else {
+        current.percent += Number(cat.percent) || 0;
+        current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}${cat.excludeFromRecommendations ? ' · не учитывать' : ''}`);
+      }
       current.fromBank = current.fromBank || !!cat.fromBank;
       current.manuallySelected = current.manuallySelected || (!cat.fromBank && !!cat.manualSelected);
-      current.parts.push(`${Number(cat.percent) || 0}%${cat.fromBank ? ' от банка' : ''}${cat.excludeFromRecommendations ? ' · не учитывать' : ''}`);
       if (cat.excludeFromRecommendations) current.excludedCount++;
       else {
         current.includedCount++;
@@ -2448,10 +2482,20 @@ function toggleCatActive(bankName, catId) {
   const cat = bankData?.categories.find(c => c.id === catId);
   if (cat && !cat.fromBank) {
     if (!cat.manualSelected) {
-      const manuallySelectedCount = (bankData.categories || []).filter(item => !item.fromBank && item.manualSelected).length;
-      if (manuallySelectedCount >= Math.max(0, Number(bankData.slots) || 0)) {
-        alert('Все слоты этой карты уже заняты. Сначала снимите выбор с другой категории.');
-        return;
+      if (getBaseBankName(bankName) === 'ПСБ') {
+        const sameRateSelected = (bankData.categories || []).filter(item =>
+          !item.fromBank && item.manualSelected && Number(item.percent) === Number(cat.percent)
+        ).length;
+        if (sameRateSelected >= 1) {
+          alert(`Для группы ${Number(cat.percent)}% уже выбрана категория. Сначала снимите с неё ручной выбор.`);
+          return;
+        }
+      } else {
+        const manuallySelectedCount = (bankData.categories || []).filter(item => !item.fromBank && item.manualSelected).length;
+        if (manuallySelectedCount >= Math.max(0, Number(bankData.slots) || 0)) {
+          alert('Все слоты этой карты уже заняты. Сначала снимите выбор с другой категории.');
+          return;
+        }
       }
     }
     cat.manualSelected = !cat.manualSelected;

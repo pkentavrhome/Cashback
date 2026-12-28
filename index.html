@@ -212,6 +212,7 @@
     /* Служебные блоки остаются в обычном потоке вне вкладки банков;
        форма и заголовок банков показываются только при открытой вкладке «Ваши банки». */
     #bankControlsColumn { display:contents; }
+    #banksList .bank-column { display:contents; }
     #bankEntryForm, #banksHeader { display:none; }
     main.container.banks-wide #bankEntryForm { display:block; }
 
@@ -220,10 +221,10 @@
     @media (min-width: 900px) {
       main.container.compare-wide,
       main.container.banks-wide { width:100%; max-width:none; padding-left:24px; padding-right:24px; }
-      /* Единая сетка 4×N: блок управления — первая ячейка,
-         затем карточки банков идут подряд слева направо и сверху вниз. */
+      /* Четыре независимые вертикальные колонки: управление слева,
+         три колонки банков справа. Высота одной карточки не сдвигает соседние. */
       main.container.banks-wide { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; align-items:start; }
-      main.container.banks-wide #bankControlsColumn { display:flex; flex-direction:column; gap:14px; grid-column:auto; width:100%; min-width:0; }
+      main.container.banks-wide #bankControlsColumn { display:flex; flex-direction:column; gap:14px; grid-column:1; grid-row:1; width:100%; min-width:0; }
       main.container.banks-wide #monthWorkspaceBar,
       main.container.banks-wide #dataManagementToolbar,
       main.container.banks-wide #bankEntryForm { width:100%; max-width:none; margin:0; min-width:0; }
@@ -231,8 +232,9 @@
       main.container.banks-wide #tab-banks { display:contents; }
       main.container.banks-wide #tab-banks > h2 { display:none; }
       main.container.banks-wide #bankEntryForm { display:block; }
-      main.container.banks-wide #banksList { display:contents; }
-      main.container.banks-wide #banksList > .card { min-width:0; margin:0; }
+      main.container.banks-wide #banksList { display:grid; grid-column:2 / 5; grid-row:1; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; align-items:start; min-width:0; }
+      main.container.banks-wide #banksList .bank-column { display:flex; flex-direction:column; gap:14px; min-width:0; }
+      main.container.banks-wide #banksList .bank-column > .card { min-width:0; margin:0; }
       main.container:not(.banks-wide) #bankEntryForm,
       main.container:not(.banks-wide) #banksHeader { display:none; }
       #tab-compare .comparison-scroll { width:70%; max-width:100%; margin:0 auto; overflow-x:auto; }
@@ -2494,7 +2496,7 @@ function renderBanks() {
     container.innerHTML = mobileHeaderHtml + `<div class="card" style="text-align:center;color:var(--muted);">Список банков пуст</div>`;
     return;
   }
-  container.innerHTML = mobileHeaderHtml;
+  const bankColumns = [[], [], []];
 
   entries.forEach(([bankName, bankData], bankIndex) => {
     const renderCategoryRow = cat => {
@@ -2538,7 +2540,7 @@ function renderBanks() {
       rowsHtml = (bankData.categories || []).map(renderCategoryRow).join('');
     }
 
-    container.innerHTML += `
+    bankColumns[bankIndex % 3].push(`
       <div class="card">
         <div class="flex-between" style="padding-bottom:8px;border-bottom:1px solid var(--border);margin-bottom:6px;">
           <span class="badge ${BANK_STYLES[getBaseBankName(bankName)] || 'bank-vtb'}">${getBankCardLabel(bankName)}</span>
@@ -2550,8 +2552,12 @@ function renderBanks() {
         ${rowsHtml}
         <button class="btn btn-outline btn-sm" style="margin-top:8px;width:100%;" onclick="openEditModal('${bankName}', null)">+ Добавить категорию в этот банк</button>
       </div>
-    `;
+    `);
   });
+
+  container.innerHTML = mobileHeaderHtml + bankColumns
+    .map(cards => `<div class="bank-column">${cards.join('')}</div>`)
+    .join('');
 }
 
 function toggleCatActive(bankName, catId) {
